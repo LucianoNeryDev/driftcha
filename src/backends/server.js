@@ -142,6 +142,7 @@ export function createServerBackend({ endpoint = '/api', action, suspendAfter = 
       id: challenge.id,
       stageIndex: challenge.stage,
       stages,
+      passed: challenge.passed,
       length: challenge.length,
       source: new RemoteSource(`${base}/stream?${query}`, challenge.field, suspendAfter)
     };

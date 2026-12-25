@@ -31,7 +31,7 @@
 Driftcha hides a four-digit code in a field of flickering dots. Pause on any single
 frame and you see uniform noise. Let it play, and the human visual system separates
 the digits from the background because their dots _move differently_. The widget
-runs two rounds (black-and-white, then full color) and puts proof-of-work and
+runs two rounds (black-and-white and full color, in either order) and puts proof-of-work and
 input-integrity checks in front of every button press.
 
 > [!IMPORTANT]
@@ -400,12 +400,16 @@ token.
 | `DELETE /api/session`  | query: `session`                         | HTTP 204. Frees the session's slot; `destroy()` sends it.          |
 | `GET /api/stream`      | query: `session`, `challenge`            | Binary frame stream (see [`src/core/codec.js`](src/core/codec.js)) |
 | `POST /api/verify`     | `{ session, challenge, answer, nonces }` | `{ result, challenge?, pow?, token?, expiresIn? }`                 |
-| `POST /api/reload`     | `{ session, challenge, nonces }`         | `{ result, challenge?, pow? }`                                     |
+| `POST /api/reload`     | `{ session, challenge, nonces, stage? }` | `{ result, challenge?, pow? }`                                     |
 | `POST /api/siteverify` | `{ token, secret?, action?, hostname? }` | `{ success, challengeId?, issuedAt?, action?, hostname?, error? }` |
 
 `result` is one of `wrong`, `next`, `solved`, `reloaded`, `expired`, `rejected`
 (bad proof of work) or `early` (answer sent before the minimum solve time; it was not
 checked and the challenge stays live). A challenge object never contains the code.
+Its `passed` lists the rounds already read; a session is solved once all of them are.
+`stage` on a reload moves to another round that is still to be read. The round left behind
+keeps its code and its deadline, so this costs a proof of work but, unlike a new code, no
+extra difficulty.
 A request that names a challenge other than the session's live one gets `expired`
 together with the live challenge; a new code is only issued once the old one has timed
 out. Over a rate limit, `session`, `verify`, `reload` and `stream` answer HTTP 429 with

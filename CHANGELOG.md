@@ -19,6 +19,11 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The rounds can be played in either order: the round markers in the widget's header are
+  buttons now. Both rounds are still needed for a pass. A round left for the other one
+  keeps its code, so switching costs a proof of work but no extra difficulty.
+  `POST /api/reload` takes an optional `stage`, and challenges list the rounds already
+  read in `passed`.
 - Digits are no longer distorted by default (`distortion: 0`): upright, no shear or
   wave warp. In testing, full distortion only tripped weak OCR engines (and simple
   post-processing undoes that), while strong OCR and vision-language models read it
@@ -58,6 +63,7 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Widget: in Firefox the New code button covered part of the code field.
 - Widget: the enlarged view opens in place instead of in `<body>`. It works inside a shadow
   root (it used to lose its styles), stays inside the surrounding form, and is reached by
   styles scoped to a parent element. Esc no longer also reaches a modal around the widget.

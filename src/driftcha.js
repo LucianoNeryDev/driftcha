@@ -146,6 +146,7 @@ export class Driftcha {
     this.challenge = null;
     this.stages = [];
     this.stageIndex = -1;
+    this.passed = null; // rounds already read; null: the backend plays them in order only
     this.length = 0;
     this.token = null;
     this.busy = false;
@@ -363,6 +364,7 @@ export class Driftcha {
     const changed = challenge.stageIndex !== this.stageIndex;
     this.challenge = challenge;
     this.stageIndex = challenge.stageIndex;
+    this.passed = challenge.passed ?? null;
     this.setStages(challenge.stages);
     this.setLength(challenge.length);
 
@@ -468,9 +470,11 @@ export class Driftcha {
     this.settle(await this.backend.act('verify', { answer: value, nonces }), stage);
   }
 
-  async reload(nonces) {
+  /** A new code for this round, or a move to another one that is still to be read. */
+  async reload(nonces, to = this.stageIndex) {
     const stage = this.stageIndex;
-    this.settle(await this.backend.act('reload', { nonces }), stage);
+    const payload = to === stage ? { nonces } : { nonces, stage: to };
+    this.settle(await this.backend.act('reload', payload), stage);
   }
 
   /**
@@ -565,8 +569,8 @@ export class Driftcha {
 
   /**
    * Wires a button so that a click runs `action(nonces)` only after it passes
-   * the click guard and a proof of work. Both buttons share one lock, so only
-   * one action is processed at a time.
+   * the click guard and a proof of work. All these buttons share one lock, so only
+   * one action is processed at a time. A button without a `.dc-label` keeps its text.
    */
   protect(button, name, action) {
     const m = this.messages;
@@ -574,13 +578,16 @@ export class Driftcha {
     const bar = button.querySelector('.dc-progress');
     let failTimer = 0;
 
+    const setLabel = text => {
+      if (label) label.textContent = text;
+    };
     const idleText = () => (name === 'verify' ? m.verify : m.reload);
 
     const reset = () => {
       button.removeAttribute('aria-busy');
       button.removeAttribute('aria-disabled');
       button.classList.remove('is-busy', 'is-ok');
-      label.textContent = idleText();
+      setLabel(idleText());
       bar.style.transform = 'scaleX(0)';
       this.input.readOnly = false;
       this.busy = false;
@@ -588,12 +595,12 @@ export class Driftcha {
 
     const fail = () => {
       clearTimeout(failTimer);
-      label.textContent = m.failed;
+      setLabel(m.failed);
       button.classList.add('is-fail');
       this.say(m.clickRejected, 'error');
       failTimer = setTimeout(() => {
         button.classList.remove('is-fail');
-        if (!this.busy) label.textContent = idleText();
+        if (!this.busy) setLabel(idleText());
       }, 650);
     };
 
@@ -609,7 +616,7 @@ export class Driftcha {
       button.setAttribute('aria-busy', 'true');
       button.setAttribute('aria-disabled', 'true');
       button.classList.add('is-busy');
-      label.textContent = m.busy;
+      setLabel(m.busy);
       bar.style.transform = 'scaleX(0)';
 
       try {
@@ -636,7 +643,7 @@ export class Driftcha {
         bar.style.transform = 'scaleX(1)';
         button.classList.remove('is-busy');
         button.classList.add('is-ok');
-        label.textContent = m.passed;
+        setLabel(m.passed);
         await sleep(110);
         if (this.destroyed || this.failed) return;
         this.input.readOnly = false;
@@ -748,16 +755,22 @@ export class Driftcha {
     this.stepsEl.replaceChildren();
     this.stepEls = stages.map((stage, i) => {
       const item = document.createElement('li');
-      item.className = 'dc-step';
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'dc-step';
       const num = document.createElement('span');
       num.className = 'dc-step-num';
       num.textContent = String(i + 1);
       const name = document.createElement('span');
       name.className = 'dc-step-name';
       name.textContent = this.stageText(stage).label;
-      item.append(num, name);
+      const bar = document.createElement('span');
+      bar.className = 'dc-progress';
+      button.append(num, ' ', name, bar);
+      item.append(button);
       this.stepsEl.append(item);
-      return item;
+      this.protect(button, 'reload', nonces => this.reload(nonces, i));
+      return button;
     });
     this.stepsEl.hidden = stages.length < 2;
   }
@@ -779,13 +792,16 @@ export class Driftcha {
 
   renderSteps() {
     this.stepEls.forEach((item, i) => {
-      const done = this.solved || i < this.stageIndex;
+      const done = this.solved || (this.passed ? this.passed.includes(i) : i < this.stageIndex);
       const current = !this.solved && i === this.stageIndex;
       item.classList.toggle('is-done', done);
       item.classList.toggle('is-current', current);
       if (current) item.setAttribute('aria-current', 'step');
       else item.removeAttribute('aria-current');
-      item.firstChild.textContent = done ? '✓' : String(i + 1);
+      const mark = done ? '✓' : String(i + 1);
+      item.firstChild.textContent = mark;
+      item.setAttribute('aria-label', `${mark} ${this.stageText(this.stages[i]).label}`); // narrow widgets hide the name
+      item.disabled = !this.passed || done || current || this.input.disabled;
     });
   }
 
@@ -834,6 +850,7 @@ export class Driftcha {
     this.input.disabled = disabled;
     this.verifyButton.disabled = disabled;
     this.reloadButton.disabled = disabled;
+    this.renderSteps();
   }
 
   shake() {

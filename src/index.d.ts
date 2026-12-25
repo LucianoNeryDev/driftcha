@@ -148,6 +148,11 @@ export interface Challenge {
   id: string;
   stageIndex: number;
   stages: StageInfo[];
+  /**
+   * Indexes of the rounds already read. With it the widget lets people pick any other
+   * round; without it, rounds are played in order.
+   */
+  passed?: number[];
   length: number;
   source: FrameSource;
 }
@@ -181,7 +186,8 @@ export interface Backend {
   start(): Promise<Challenge>;
   powParams(action: BackendAction): PowParams | null;
   act(action: 'verify', payload: { answer: string; nonces: number[] }): Promise<Outcome>;
-  act(action: 'reload', payload: { nonces: number[] }): Promise<Outcome>;
+  /** `stage` moves to another round that is not passed yet. */
+  act(action: 'reload', payload: { nonces: number[]; stage?: number }): Promise<Outcome>;
   dispose?(): void;
 }
 

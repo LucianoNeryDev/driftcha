@@ -197,3 +197,22 @@ test('a refused request carries the wait time', async () => {
   await assert.rejects(backend.start(), err => err.status === 429 && err.retryAfter > 0);
   backend.dispose();
 });
+
+test('switches rounds through the server', async () => {
+  const { endpoint, answers } = await serve();
+  const backend = createServerBackend({ endpoint });
+  let challenge = await backend.start();
+  assert.deepEqual(challenge.passed, []);
+  challenge.source.dispose();
+  ({ challenge } = await backend.act('reload', { nonces: prove(backend, 'reload'), stage: 1 }));
+  assert.equal(challenge.stageIndex, 1);
+  challenge.source.dispose();
+  ({ challenge } = await backend.act('verify', {
+    answer: answers.get(challenge.id),
+    nonces: prove(backend, 'verify')
+  }));
+  assert.equal(challenge.stageIndex, 0);
+  assert.deepEqual(challenge.passed, [1]);
+  challenge.source.dispose();
+  backend.dispose();
+});

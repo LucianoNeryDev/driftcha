@@ -23,7 +23,7 @@ import { fail, validateChallenge } from '../src/validate.js';
  *   DELETE /api/session?session=                       -> 204, the session's slot is free again
  *   GET  /api/stream?session=&challenge=               -> binary frame stream
  *   POST /api/verify     { session, challenge, answer, nonces }
- *   POST /api/reload     { session, challenge, nonces }
+ *   POST /api/reload     { session, challenge, nonces, stage? }
  *        -> { result: 'wrong' | 'next' | 'solved' | 'reloaded' | 'expired' | 'rejected' | 'early',
  *             challenge?, pow?, token?, expiresIn? }
  *   POST /api/siteverify { token, secret?, action?, hostname? }
@@ -309,7 +309,7 @@ export function createApi(options = {}) {
     description,
     color
   }));
-  const sessions = new Map(); // id -> { id, ip, action, hostname, stage, challenge, touched }
+  const sessions = new Map(); // id -> { id, ip, action, hostname, stage, passed, parked, challenge, touched }
   const clients = new Map(); // client key -> { attempts, sessions, streams, penalties, open }
   let streams = 0;
 
@@ -362,11 +362,18 @@ export function createApi(options = {}) {
 
   function newChallenge(session, stage) {
     retire(session.challenge);
+    // A round that was left for another one still has its code, and no more time than it had.
+    let round = session.parked.get(stage);
+    session.parked.delete(stage);
+    if (!round || Date.now() > round.expires) {
+      round = { code: secureCode(cfg.length), expires: Date.now() + cfg.challengeTtl };
+    }
     const ch = {
       id: secureHex(8),
       stage,
-      code: secureCode(cfg.length),
-      expires: Date.now() + cfg.challengeTtl,
+      passed: [...session.passed],
+      code: round.code,
+      expires: round.expires,
       retiredAt: 0,
       shownAt: 0, // when the first frame was streamed
       pow: null,
@@ -388,6 +395,7 @@ export function createApi(options = {}) {
     return {
       id: ch.id,
       stage: ch.stage,
+      passed: ch.passed,
       length: cfg.length,
       field: { width: FIELD.width, height: FIELD.height },
       fps: cfg.fps,
@@ -473,6 +481,8 @@ export function createApi(options = {}) {
       action,
       hostname: originHost(req),
       stage: 0,
+      passed: new Set(), // rounds read so far; all of them make a pass
+      parked: new Map(), // stage -> { code, expires } of a round left for another one
       challenge: null,
       touched: Date.now()
     };
@@ -503,11 +513,15 @@ export function createApi(options = {}) {
     if (!session) return send(res, 404, { error: 'Session expired. Start again.' });
     session.touched = Date.now();
 
+    // A reload may move to another round, as long as that one is still to be read.
+    const stage = action === 'reload' ? (body.stage ?? session.stage) : session.stage;
+    const playable = Number.isInteger(stage) && !!cfg.stages[stage] && !session.passed.has(stage);
+
     const ch = session.challenge;
     if (!ch || Date.now() > ch.expires) {
       return send(res, 200, {
         result: 'expired',
-        challenge: publicChallenge(newChallenge(session, session.stage))
+        challenge: publicChallenge(newChallenge(session, playable ? stage : session.stage))
       });
     }
     // The client is behind (a late or repeated request): point it at the challenge
@@ -517,16 +531,21 @@ export function createApi(options = {}) {
       return send(res, 200, { result: 'expired', challenge: publicChallenge(ch) });
     }
 
+    if (!playable) return send(res, 400, { error: 'invalid stage' });
+
     if (!checkPow(ch.pow[action], ch.pow.bits, ch.pow.count, body.nonces)) {
       // Each prefix is single-use: hand out new ones for the next attempt.
       return send(res, 200, { result: 'rejected', pow: issuePow(session) });
     }
 
     if (action === 'reload') {
-      penalize(session.ip, cfg.pow.bitsPerReload);
+      // Changing rounds keeps this one's code for later. It can't be used to fish for an
+      // easier code, so unlike a new code it doesn't raise the difficulty.
+      if (stage === session.stage) penalize(session.ip, cfg.pow.bitsPerReload);
+      else session.parked.set(session.stage, { code: ch.code, expires: ch.expires });
       return send(res, 200, {
         result: 'reloaded',
-        challenge: publicChallenge(newChallenge(session, session.stage))
+        challenge: publicChallenge(newChallenge(session, stage))
       });
     }
 
@@ -544,10 +563,12 @@ export function createApi(options = {}) {
       });
     }
 
-    if (session.stage < cfg.stages.length - 1) {
+    session.passed.add(session.stage);
+    const next = cfg.stages.findIndex((_, i) => !session.passed.has(i));
+    if (next >= 0) {
       return send(res, 200, {
         result: 'next',
-        challenge: publicChallenge(newChallenge(session, session.stage + 1))
+        challenge: publicChallenge(newChallenge(session, next))
       });
     }
 
