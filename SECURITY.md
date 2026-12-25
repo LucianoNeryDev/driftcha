@@ -34,6 +34,13 @@ Please open a **public issue** instead for:
 - Bypasses of the client-side click and typing checks. They are behavioral
   signals, not security boundaries.
 
+## The live demo
+
+You may test <https://driftcha.pages.dev> for anything listed above, and run solvers
+against it. It is one small shared server, so no load or denial-of-service testing, and
+nothing aimed at Cloudflare's own infrastructure. To probe resource exhaustion, run the
+server on your own machine.
+
 ## How to report
 
 Use GitHub's **private vulnerability reporting**: open the repository's
