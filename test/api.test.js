@@ -1,7 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { clientKey, createApi, memoryTokenStore } from '../server/api.js';
+import { clientKey, createApi, memoryReceiptStore, memoryTokenStore } from '../server/api.js';
 import { optionsFromEnv } from '../server/env.js';
 import { solvePowSync } from '../src/pow/pow.js';
 import { FrameDecoder } from '../src/core/codec.js';
@@ -735,4 +735,114 @@ test('switching rounds on an expired challenge still switches', async () => {
   const r = await post('reload', { session: start.session, challenge: ch.id, nonces: [], stage: 1 }, { at });
   assert.equal(r.data.result, 'expired');
   assert.equal(r.data.challenge.stage, 1);
+});
+
+test('pass receipts are omitted unless receiptStore is set', async () => {
+  const at = await serve(oneRound);
+  const solved = await solve(at);
+  assert.equal(solved.receipt, undefined);
+  assert.equal(solved.message, undefined);
+  const res = await fetch(`${at}/receipt/DRIFT-2345-6789`);
+  assert.equal(res.status, 404);
+  assert.deepEqual(await res.json(), { valid: false, error: 'receipts-disabled' });
+});
+
+test('receiptStore issues unique, non-consuming verifiable receipts and messages', async () => {
+  const receiptStore = memoryReceiptStore({ max: 2 });
+  const at = await serve({
+    ...oneRound,
+    receiptStore,
+    receiptBaseUrl: 'https://driftcha.pages.dev/',
+    rateLimit: { attempts: Infinity, sessions: Infinity, receipts: Infinity }
+  });
+
+  // Session with a wrong answer, a reload, and an action tag.
+  const { data: start } = await post(
+    'session',
+    { action: 'bot-alpha_7' },
+    { at, headers: { Origin: 'https://example.test' } }
+  );
+  let ch = start.challenge;
+  let r = await post(
+    'reload',
+    { session: start.session, challenge: ch.id, nonces: prove(ch, 'reload') },
+    { at }
+  );
+  ch = r.data.challenge;
+  r = await post(
+    'verify',
+    {
+      session: start.session,
+      challenge: ch.id,
+      answer: wrongAnswer(answers.get(ch.id)),
+      nonces: prove(ch, 'verify')
+    },
+    { at }
+  );
+  ch = r.data.challenge;
+  r = await post(
+    'verify',
+    { session: start.session, challenge: ch.id, answer: answers.get(ch.id), nonces: prove(ch, 'verify') },
+    { at }
+  );
+  assert.equal(r.data.result, 'solved');
+  const first = r.data;
+  assert.match(first.receipt, /^DRIFT-[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/);
+  assert.ok(first.message.includes(first.receipt));
+  assert.ok(first.message.includes('bot-alpha_7'));
+  assert.ok(first.message.includes('1 wrong'));
+  assert.ok(first.message.includes('1 reload'));
+  assert.ok(first.message.includes(`https://driftcha.pages.dev/api/receipt/${first.receipt}`));
+
+  // Spending the single-use pass token does not invalidate the receipt.
+  const sv = await post('siteverify', { token: first.token }, { at });
+  assert.equal(sv.data.success, true);
+
+  // Path lookup (case-insensitive) and query lookup both work repeatedly.
+  const lookup1 = await fetch(`${at}/receipt/${first.receipt.toLowerCase()}`);
+  assert.equal(lookup1.status, 200);
+  const body1 = await lookup1.json();
+  assert.equal(body1.valid, true);
+  assert.equal(body1.receipt, first.receipt);
+  assert.equal(body1.message, first.message);
+  assert.equal(body1.action, 'bot-alpha_7');
+  assert.equal(body1.hostname, 'example.test');
+  assert.equal(body1.wrong, 1);
+  assert.equal(body1.reloads, 1);
+  assert.equal(body1.stages, 1);
+
+  const lookup2 = await fetch(`${at}/receipt?code=${first.receipt}`);
+  assert.equal(lookup2.status, 200);
+  assert.deepEqual(await lookup2.json(), body1);
+
+  // Invalid format and unknown code return 400 / 404.
+  const bad = await fetch(`${at}/receipt/NOT-A-CODE`);
+  assert.equal(bad.status, 400);
+  assert.deepEqual(await bad.json(), { valid: false, error: 'invalid-code' });
+  const missing = await fetch(`${at}/receipt/DRIFT-2345-6789`);
+  assert.equal(missing.status, 404);
+  assert.deepEqual(await missing.json(), { valid: false, error: 'not-found' });
+
+  // Each solve gets its own code, and max=2 prunes the oldest.
+  const second = await solve(at);
+  const third = await solve(at);
+  assert.notEqual(second.receipt, first.receipt);
+  assert.notEqual(third.receipt, second.receipt);
+  assert.equal((await fetch(`${at}/receipt/${first.receipt}`)).status, 404);
+  assert.equal((await fetch(`${at}/receipt/${second.receipt}`)).status, 200);
+  assert.equal((await fetch(`${at}/receipt/${third.receipt}`)).status, 200);
+});
+
+test('receipt lookup is rate limited per client', async () => {
+  const receiptStore = memoryReceiptStore();
+  const at = await serve({
+    ...oneRound,
+    receiptStore,
+    rateLimit: { attempts: Infinity, sessions: Infinity, receipts: 1 }
+  });
+  const solved = await solve(at);
+  assert.equal((await fetch(`${at}/receipt/${solved.receipt}`)).status, 200);
+  const limited = await fetch(`${at}/receipt/${solved.receipt}`);
+  assert.equal(limited.status, 429);
+  assert.ok(limited.headers.get('retry-after'));
 });

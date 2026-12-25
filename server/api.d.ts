@@ -11,6 +11,8 @@ export interface RateLimit {
   sessions: number;
   /** Frame stream opens per window. Default 60; `Infinity` disables. */
   streams: number;
+  /** Receipt lookups per window. Default 60; `Infinity` disables. */
+  receipts: number;
 }
 
 export interface ApiOptions {
@@ -40,6 +42,14 @@ export interface ApiOptions {
   siteverifySecret?: string;
   /** Where spent pass tokens are remembered. Default: `memoryTokenStore()`. */
   tokenStore?: TokenStore;
+  /**
+   * Optional store for shareable, non-consuming pass receipts (for bots/agents).
+   * When set, `solved` responses also include `receipt` and `message`, and
+   * `GET /api/receipt/:code` verifies them without spending the form token.
+   */
+  receiptStore?: ReceiptStore;
+  /** Origin or base URL prepended to the verify link inside receipt messages. */
+  receiptBaseUrl?: string;
   /**
    * Other origins whose pages may use the widget endpoints (never `siteverify`):
    * `'*'`, an origin, a list of origins, or a function. Unset: same origin only.
@@ -79,6 +89,25 @@ export interface TokenStore {
    * `expiresAt` (ms since the epoch). Must be atomic, like Redis `SET NX PXAT`.
    */
   claim(id: string, expiresAt: number): boolean | Promise<boolean>;
+}
+
+/** A stored, non-consuming pass receipt issued to bots/agents on `solved`. */
+export interface ReceiptRecord {
+  code: string;
+  message: string;
+  issuedAt: string;
+  solveMs: number;
+  stages: number;
+  wrong: number;
+  reloads: number;
+  action: string | null;
+  hostname: string | null;
+}
+
+/** Persists shareable pass receipts so `GET /api/receipt/:code` can verify them. */
+export interface ReceiptStore {
+  save(record: ReceiptRecord): void | Promise<void>;
+  get(code: string): ReceiptRecord | null | Promise<ReceiptRecord | null>;
 }
 
 export type TokenError =
@@ -129,6 +158,9 @@ export function createApi(options?: ApiOptions): Api;
 
 /** The default `tokenStore`: spent tokens in this process's memory. */
 export function memoryTokenStore(): TokenStore;
+
+/** An in-memory `receiptStore` keeping the most recent `max` receipts (default 10000). */
+export function memoryReceiptStore(options?: { max?: number }): ReceiptStore;
 
 /**
  * The key a client address is counted under: an IPv4 address as is (also when

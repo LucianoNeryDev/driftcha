@@ -13,7 +13,14 @@ import {
 } from '../src/index.js';
 import '../src/element.js';
 import { LOCALES, matchLocale } from '../src/locales.js';
-import { clientKey, createApi, memoryTokenStore, type TokenStore } from '../server/api.js';
+import {
+  clientKey,
+  createApi,
+  memoryReceiptStore,
+  memoryTokenStore,
+  type ReceiptStore,
+  type TokenStore
+} from '../server/api.js';
 
 const stages: Stage[] = DEFAULT_STAGES.map(stage => ({ ...stage, decoys: 1 }));
 const local: Backend = createLocalBackend({ stages, length: 5, pow: { bits: 14 } });
@@ -42,6 +49,9 @@ const ok: boolean = checkPow('prefix:', 16, 4, [1, 2, 3, 4]);
 solvePow('prefix:', 8, 1, progress => console.log(progress), AbortSignal.timeout(1000)).then(console.log);
 console.log(ok);
 
+const receipts: ReceiptStore = memoryReceiptStore({ max: 100 });
+console.log(receipts.get('DRIFT-2345-6789'));
+
 const api = createApi({
   secret: 'dev',
   fps: 24,
@@ -49,7 +59,9 @@ const api = createApi({
   cors: ['https://example.com'],
   maxStreamsPerIp: 4,
   tokenStore: { claim: async (id, expiresAt) => id.length > 0 && expiresAt > Date.now() },
-  rateLimit: { streams: 30 },
+  receiptStore: receipts,
+  receiptBaseUrl: 'https://driftcha.pages.dev',
+  rateLimit: { streams: 30, receipts: 30 },
   clientIp: req => String(req.headers['x-real-ip'] ?? req.socket.remoteAddress),
   onChallenge: ({ code }) => console.log(code.length)
 });
