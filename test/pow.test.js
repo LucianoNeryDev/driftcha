@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkPow, solvePowSync } from '../src/pow/pow.js';
+import { checkPow, solvePow, solvePowSync } from '../src/pow/pow.js';
 
 const PREFIX = 'deadbeefcafef00d:verify:10:test:';
 
@@ -30,4 +30,32 @@ test('invalid parameters throw', () => {
   assert.throws(() => checkPow(PREFIX, 0, 4, []), RangeError);
   assert.throws(() => checkPow(PREFIX, 32, 4, []), RangeError);
   assert.throws(() => solvePowSync(PREFIX, 8, 0), RangeError);
+});
+
+test('solvePow finds a proof off the worker path', async () => {
+  let last = 0;
+  const nonces = await solvePow(PREFIX, 10, 4, progress => (last = progress));
+  assert.equal(checkPow(PREFIX, 10, 4, nonces), true);
+  assert.equal(last, 1);
+});
+
+test('solvePow can be given up', async () => {
+  // 30 bits would take minutes; the abort has to end it. (Aborting from the progress
+  // callback keeps the test independent of how Node.js schedules timers between
+  // MessageChannel turns.)
+  const controller = new AbortController();
+  const started = performance.now();
+  let slices = 0;
+  const pending = solvePow(PREFIX, 30, 4, () => ++slices === 2 && controller.abort(), controller.signal);
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.equal(slices, 2);
+  assert.ok(performance.now() - started < 1000);
+
+  await assert.rejects(
+    solvePow(PREFIX, 10, 4, () => {}, AbortSignal.abort()),
+    { name: 'AbortError' }
+  );
+
+  // A later search is unaffected.
+  assert.equal(checkPow(PREFIX, 8, 2, await solvePow(PREFIX, 8, 2)), true);
 });
