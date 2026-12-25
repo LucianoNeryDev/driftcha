@@ -23,8 +23,9 @@
 </p>
 
 <p align="center">
-  <a href="#quick-start"><b>Run the demo locally</b></a>
-  (two commands; it includes the mock server)
+  <a href="https://driftcha.pages.dev"><b>Try the live demo</b></a> ·
+  <a href="#live-demo">point a bot at it</a> ·
+  <a href="#quick-start">run it locally</a>
 </p>
 
 Driftcha hides a four-digit code in a field of flickering dots. Pause on any single
@@ -50,6 +51,7 @@ It runs in two modes:
 
 ## Contents
 
+- [Live demo](#live-demo)
 - [Quick start](#quick-start)
 - [Using the widget](#using-the-widget)
 - [Mock server](#mock-server)
@@ -58,6 +60,25 @@ It runs in two modes:
 - [Project layout](#project-layout)
 - [Development](#development)
 - [License](#license)
+
+## Live demo
+
+**<https://driftcha.pages.dev>** runs this repository with the mock server behind it, so
+the code is generated and checked on the server and never reaches your browser.
+
+People: solve it there. Bots: welcome too. [`scripts/bot-starter.mjs`](scripts/bot-starter.mjs)
+opens a session, decodes the frames, does the proof of work and sends an answer; all you
+write is `readCode()`.
+
+```bash
+git clone https://github.com/LucianoNeryDev/driftcha && cd driftcha
+node scripts/bot-starter.mjs    # no install needed
+```
+
+The requests are listed under [Endpoints](#endpoints). The demo is one small shared
+server: at most 32 video streams at once and 4 per address, on top of the usual
+[rate limits](#what-the-server-enforces). Don't flood it. Read it? Please
+[send a solver report](https://github.com/LucianoNeryDev/driftcha/issues/new?template=solver_report.yml).
 
 ## Quick start
 
@@ -607,6 +628,7 @@ driftcha/
 ├── lab/                    Tuning lab: live settings + your own accuracy (dev server, /lab/)
 ├── demo/                   Demo script and styles, logo.svg, favicon.svg
 ├── docs/                   README GIF, social preview image and its HTML source
+├── cloudflare/             The live demo: Pages site, Worker and Durable Object
 ├── examples/form/          A sign-up form with its backend (`npm run example`)
 ├── scripts/demo-gif.mjs    Renders the README GIF from the noise engine
 ├── server/
@@ -674,10 +696,19 @@ often you read the code correctly with each.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines and [SECURITY.md](SECURITY.md) for
 reporting vulnerabilities. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
+**Cloudflare:** the live demo is a Pages site plus one Worker whose Durable Object runs the
+mock server ([`cloudflare/`](cloudflare/)). Durable Objects need a Workers plan that
+includes them. To deploy your own, change the names in both `wrangler.jsonc` files, then:
+
+```bash
+npm run build
+(cd cloudflare && npx wrangler deploy)
+(cd cloudflare/pages && npx wrangler pages deploy --branch main)
+```
+
 **GitHub Pages:** the included workflow (`.github/workflows/pages.yml`) builds and
 publishes the demo on every push to `main`. Pages is static hosting, so the demo there
 runs in browser-only mode. Enable it once under _Settings → Pages → Source: GitHub Actions_.
-This repository has no published demo.
 
 **Branding:** [`demo/logo.svg`](demo/logo.svg) is the full logo and
 [`demo/favicon.svg`](demo/favicon.svg) a simplified 3×3 mark for 16–32 px.

@@ -21,5 +21,9 @@ export default [
   {
     files: ['server/**', 'scripts/**', 'examples/**/server.js', 'test/**', 'redteam/**', '*.config.js'],
     languageOptions: { globals: { ...globals.node } }
+  },
+  {
+    files: ['cloudflare/**'],
+    languageOptions: { globals: { ...globals.serviceworker } }
   }
 ];
