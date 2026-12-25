@@ -121,13 +121,16 @@ const waiting = [];
 function yieldToBrowser() {
   if (!channel) {
     channel = new MessageChannel();
-    channel.port1.onmessage = () => waiting.shift()?.();
-    // Node.js: an idle port must not keep the process alive.
-    channel.port1.unref?.();
-    channel.port2.unref?.();
+    channel.port1.onmessage = () => {
+      waiting.shift()?.();
+      // Node.js: a port with a listener keeps the process alive. Hold it only
+      // while a search is waiting for its next turn.
+      if (!waiting.length) channel.port1.unref?.();
+    };
   }
   return new Promise(resolve => {
     waiting.push(resolve);
+    channel.port1.ref?.();
     channel.port2.postMessage(0);
   });
 }
