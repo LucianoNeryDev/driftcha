@@ -81,7 +81,8 @@ To try the production build with the standalone mock server:
 npm run serve
 ```
 
-This builds `dist/` and serves it together with the API on http://localhost:8787.
+This builds `dist/` and serves it together with the API on http://localhost:8787. It
+listens on all network interfaces; set `HOST=127.0.0.1` to keep it to your machine.
 
 ## Using the widget
 
@@ -417,6 +418,7 @@ driftcha/
 ├── server/
 │   ├── api.js              Mock server: sessions, frame streaming, checks, tokens
 │   ├── api.d.ts            Its TypeScript declarations
+│   ├── static.js           Static file handler for the standalone server
 │   └── index.js            Standalone server (API + built demo)
 ├── src/
 │   ├── index.js            Public API
@@ -461,7 +463,7 @@ driftcha/
 | `npm run typecheck`     | Checks the TypeScript declarations against `test-d/`.                                                |
 | `npm run build`         | Builds the demo site into `dist/`.                                                                   |
 | `npm run preview`       | Serves the built `dist/` (with the mock API).                                                        |
-| `npm run serve`         | Builds, then runs the standalone mock server on port 8787 (`PORT` to change).                        |
+| `npm run serve`         | Builds, then runs the standalone mock server on port 8787 (`PORT` and `HOST` to change).             |
 | `npm start`             | Runs the standalone mock server without rebuilding.                                                  |
 | `npm run demo:gif`      | Renders `docs/demo.gif` (`-- --code 1234 --stage color --seconds 3 --scale 2`).                      |
 | `npm run glyph-samples` | Writes clean digit images plus an answer key for OCR/VLM testing (`-- --distortion 0.5 --count 20`). |

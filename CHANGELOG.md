@@ -57,6 +57,10 @@ project uses [Semantic Versioning](https://semver.org/).
   rendering as fast as the timer allows.
 - Mock server: an exception while rendering a frame (for example from an `onFrame`
   hook) ends that stream instead of the process.
+- Standalone server: a file that disappears between the size check and the read no
+  longer ends the process; static responses carry `X-Content-Type-Options: nosniff` and
+  a content type for more file kinds; a port that is already taken gives a one-line
+  error. `HOST` picks the interface to listen on.
 
 ### Added
 
