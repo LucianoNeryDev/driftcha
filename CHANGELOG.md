@@ -47,8 +47,9 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- Widget: the enlarged view works inside a shadow root (it used to lose its styles), stays
-  inside the surrounding form, and keeps `--dc-*` properties set on a parent element.
+- Widget: the enlarged view opens in place instead of in `<body>`. It works inside a shadow
+  root (it used to lose its styles), stays inside the surrounding form, and is reached by
+  styles scoped to a parent element. Esc no longer also reaches a modal around the widget.
 - Widget: an exception thrown by `onSuccess`, `onFail` or `onStageChange` no longer
   turns a passed or failed round into the "Can't reach the server" screen. It is logged.
 - Widget: the error screen closes the frame stream (it kept downloading behind the
@@ -92,6 +93,11 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- For people whose system asks for reduced motion, the widget starts paused with a Play
+  button (`autoplay: true` restores the old behaviour).
+- The rate limit screen uses the widget's own strings (`tooMany`, `tryLater`), so it can be
+  translated, instead of the server's English text.
+- `npm run serve` also builds the script-tag files.
 - Mock server: one client IP can hold at most 16 frame streams at a time
   (`maxStreamsPerIp`). It could take all 64 before.
 - Package metadata and README links point at this repository (`LucianoNeryDev/driftcha`); the
@@ -102,6 +108,19 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `<driftcha-widget>` (`driftcha/element`): the widget as a form control. Submits the pass
+  token, supports `required`, form reset and `<fieldset disabled>`.
+- Script-tag build: `npm run build` also writes `dist/lib/driftcha.js` and `driftcha.css`.
+- Token expiry: a pass token that runs out before the form is sent is withdrawn and the
+  widget asks again (`onExpire`), instead of letting the form fail.
+- `fieldName` option: a hidden form field that carries the token while it is valid.
+- Pause button on the noise, `pause()` / `play()` / `paused`, and the `autoplay` option.
+- `alternative` option: a link or button to another way through, for people who can't read
+  the noise.
+- German, Spanish, French, Italian and Portuguese (`driftcha/locales`), `messages.stages`
+  to translate round names, the `lang` option, and a language menu on the demo page.
+- `restartable` option and `restart({ focus: false })`.
+- `npm run example`: a sign-up form with its backend, end to end.
 - `siteverifySecret` on `createApi()`: `siteverify` then answers only callers that send it.
 - `action` on `createServerBackend()`: signed into the pass token, together with the host
   name of the page's `Origin`. `siteverify` returns both and can check them (`action`,

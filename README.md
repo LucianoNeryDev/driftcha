@@ -85,21 +85,63 @@ listens on all network interfaces; set `HOST=127.0.0.1` to keep it to your machi
 
 ## Using the widget
 
+### In a form
+
+`<driftcha-widget>` is a form control. It submits the pass token as `driftcha-token`, holds
+the form back while it is `required` and unsolved, and starts over when the form is reset.
+
+```html
+<link rel="stylesheet" href="/lib/driftcha.css" />
+<script src="/lib/driftcha.js" defer></script>
+
+<form method="post" action="/sign-up">
+  <input type="email" name="email" required />
+  <driftcha-widget endpoint="/api" action="sign-up" required></driftcha-widget>
+  <button>Create account</button>
+</form>
+```
+
+`npm run build` writes both files to `dist/lib/`, and the standalone server serves them
+under `/lib/`. Your backend then [checks the token](#checking-the-token); a form that is
+sent without that check is not protected at all.
+
+`npm run example` runs a complete sign-up form with its backend on
+http://localhost:8788 ([`examples/form/`](examples/form)).
+
+| Attribute           | Default          | Description                                                                         |
+| ------------------- | ---------------- | ----------------------------------------------------------------------------------- |
+| `endpoint`          | `/api`           | API base URL.                                                                       |
+| `action`            |                  | What the check is for; signed into the token.                                       |
+| `name`              | `driftcha-token` | Form field name of the token.                                                       |
+| `required`          |                  | The form can't be sent until the check is passed.                                   |
+| `lang`              | the page's       | Language of the widget. Taken from the nearest `lang` attribute, `<html>` included. |
+| `theme`             | system           | `light` or `dark`.                                                                  |
+| `alternative-href`  |                  | Link to another way through. See [Accessibility](#accessibility).                   |
+| `alternative-label` |                  | Text of that link.                                                                  |
+| `autofocus`         |                  | Focus the code field on load.                                                       |
+| `local`             |                  | Browser-only mode. There is no token, so nothing is submitted. For demos.           |
+
+From script, the element has `value` (the token), `solved`, `messages`, `restart()` and
+`widget` (the [instance](#instance-api)). It fires `change` when it is solved or the token
+runs out, and `driftcha-success`, `driftcha-expire`, `driftcha-fail` and
+`driftcha-stagechange` with the same details as the callbacks below.
+
+### From JavaScript
+
 ```html
 <link rel="stylesheet" href="driftcha/src/driftcha.css" />
 
-<div id="captcha"></div>
-<input type="hidden" name="captcha-token" id="captcha-token" />
+<form method="post">
+  <div id="captcha"></div>
+</form>
 
 <script type="module">
   import { createDriftcha, createServerBackend } from './driftcha/src/index.js';
 
   const captcha = createDriftcha('#captcha', {
-    backend: createServerBackend({ endpoint: '/api' }),
-    onSuccess: ({ token }) => {
-      // Send the token with your form; your backend checks it via POST /api/siteverify.
-      document.querySelector('#captcha-token').value = token;
-    }
+    backend: createServerBackend({ endpoint: '/api', action: 'sign-up' }),
+    fieldName: 'driftcha-token', // adds a hidden field with the token to the form
+    onSuccess: ({ token }) => console.log('passed', token)
   });
 
   // later: captcha.restart(), captcha.zoom() or captcha.destroy()
@@ -107,7 +149,13 @@ listens on all network interfaces; set `HOST=127.0.0.1` to keep it to your machi
 ```
 
 Leave out `backend` to run everything in the browser (`createLocalBackend()`).
-TypeScript declarations are included.
+TypeScript declarations are included. With the script-tag build, the same functions are on
+the global `Driftcha` (`Driftcha.createDriftcha(…)`).
+
+A pass token is valid for two minutes (`tokenTtl`). When it runs out before the form is
+sent, the widget withdraws it, clears the field and asks the person to verify again
+(`onExpire`). If people fill in a long form after the check, put the widget at its end or
+raise `tokenTtl`.
 
 In server mode the widget closes the frame stream three seconds after it is scrolled out
 of view or its tab is hidden, and opens it again when it is seen (`suspendAfter` on
@@ -124,6 +172,8 @@ npm install github:LucianoNeryDev/driftcha
 ```js
 import { createDriftcha, createServerBackend } from 'driftcha';
 import 'driftcha/style.css';
+
+import 'driftcha/element'; // or: registers <driftcha-widget>
 ```
 
 The button in the corner of the noise opens an **enlarged view**: the whole widget,
@@ -132,26 +182,69 @@ or the shrink button closes it, and anything already typed is kept.
 
 ### Instance API
 
-| Member                                    | Description                                    |
-| ----------------------------------------- | ---------------------------------------------- |
-| `restart()`                               | Start over from the first round (new session). |
-| `zoom()` / `unzoom()` / `toggleZoom()`    | Open or close the enlarged view.               |
-| `destroy()`                               | Stop everything and remove the widget.         |
-| `zoomed`, `solved`, `token`, `stageIndex` | Read-only state.                               |
+| Member                                              | Description                                                                                 |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `pause()` / `play()`                                | Freeze the noise or set it moving again.                                                    |
+| `restart({ focus })`                                | Start over from the first round (new session). `focus: false` leaves the focus where it is. |
+| `zoom()` / `unzoom()` / `toggleZoom()`              | Open or close the enlarged view.                                                            |
+| `destroy()`                                         | Stop everything and remove the widget.                                                      |
+| `zoomed`, `paused`, `solved`, `token`, `stageIndex` | Read-only state.                                                                            |
 
 ### Options
 
 | Option                    | Type                               | Default                | Description                                                                                                       |
 | ------------------------- | ---------------------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `backend`                 | backend object                     | `createLocalBackend()` | Where challenges come from: `createServerBackend({ endpoint })` or `createLocalBackend({ stages, length, pow })`. |
-| `messages`                | `Partial<DEFAULT_MESSAGES>`        |                        | Override any UI string (e.g. for translations). See [`src/messages.js`](src/messages.js).                         |
+| `messages`                | `Partial<DEFAULT_MESSAGES>`        |                        | Override any UI string. See [`src/messages.js`](src/messages.js) and [Languages](#languages).                     |
+| `lang`                    | `string`                           |                        | Language of `messages`; becomes the widget's `lang` attribute.                                                    |
+| `fieldName`               | `string`                           |                        | Adds a hidden form field with this name that carries the token while it is valid.                                 |
+| `alternative`             | `{ href?, label?, onSelect? }`     |                        | Another way through. See [Accessibility](#accessibility).                                                         |
+| `autoplay`                | `boolean`                          | see description        | Start with the noise moving. By default it does, unless the system asks for reduced motion.                       |
+| `restartable`             | `boolean`                          | `true`                 | Offer "Run again" once solved.                                                                                    |
 | `theme`                   | `'light' \| 'dark'`                | system                 | Force a color scheme.                                                                                             |
 | `autofocus`               | `boolean`                          | `false`                | Focus the code field on mount.                                                                                    |
 | `onSuccess`               | `({ challengeId, token }) => void` |                        | All rounds passed. `token` is the server's pass token (`null` in browser-only mode).                              |
+| `onExpire`                | `({ challengeId }) => void`        |                        | The token ran out before it was used.                                                                             |
 | `onFail`                  | `({ stage, reason }) => void`      |                        | `reason` is `'wrong'` or `'typing'`.                                                                              |
 | `onStageChange`           | `({ index, stage }) => void`       |                        | A round started.                                                                                                  |
 |                           |                                    |                        | An exception thrown by a callback is logged to the console and does not affect the widget.                        |
 | `stages`, `length`, `pow` |                                    |                        | Shorthand for the default local backend's settings.                                                               |
+
+### Languages
+
+English is built in. German, Spanish, French, Italian and Portuguese are in a separate
+module, so a page that doesn't need them doesn't load them (`<driftcha-widget>` includes
+them and picks one by `lang`):
+
+```js
+import { LOCALES, matchLocale } from 'driftcha/locales';
+
+const lang = matchLocale(document.documentElement.lang); // 'pt-BR' → 'pt', unknown → 'en'
+createDriftcha('#captcha', { lang, messages: LOCALES[lang] });
+```
+
+For another language, pass your own `messages`. `messages.stages` translates the round
+names by stage id, also in server mode: `{ mono: { label: '…', description: '…' } }`.
+
+### Accessibility
+
+A code that exists only in motion shuts some people out: it can't be solved without sight,
+and it may be hard with low vision or motion sensitivity. **Give them another way
+through** with `alternative` (or `alternative-href`), which adds a link under the widget.
+Driftcha doesn't supply that other way; a link by email, a sign-in or a support contact are
+common choices.
+
+```js
+createDriftcha('#captcha', {
+  alternative: { href: '/verify-by-email', label: 'Can’t read it? Get a link by email' }
+});
+```
+
+- The noise can be paused. A paused stream closes after three seconds, as when the widget
+  is out of view.
+- For people whose system asks for reduced motion it starts paused, with a large Play
+  button. `autoplay: true` overrides that.
+- Everything works from the keyboard, and progress and errors are announced.
 
 ### Stage parameters
 
@@ -503,8 +596,8 @@ What this means:
   the knobs remain for experiments (`/lab/` on the dev server).
 
 Also note: a motion-only CAPTCHA cannot be solved by blind users and may be hard for
-some people with low vision or motion sensitivity. Always offer an accessible
-alternative.
+some people with low vision or motion sensitivity. Always offer an
+[accessible alternative](#accessibility).
 
 ## Project layout
 
@@ -514,6 +607,7 @@ driftcha/
 ├── lab/                    Tuning lab: live settings + your own accuracy (dev server, /lab/)
 ├── demo/                   Demo script and styles, logo.svg, favicon.svg
 ├── docs/                   README GIF, social preview image and its HTML source
+├── examples/form/          A sign-up form with its backend (`npm run example`)
 ├── scripts/demo-gif.mjs    Renders the README GIF from the noise engine
 ├── server/
 │   ├── api.js              Mock server: sessions, frame streaming, checks, tokens
@@ -524,11 +618,14 @@ driftcha/
 ├── src/
 │   ├── index.js            Public API
 │   ├── index.d.ts          TypeScript declarations
+│   ├── element.js          <driftcha-widget> form control
+│   ├── standalone.js       Entry of the script-tag build
 │   ├── driftcha.js         Widget: DOM, flow, PoW-protected buttons
 │   ├── driftcha.css        Widget styles (themable via --dc-* properties)
 │   ├── config.js           Field size, default stages, PoW defaults
 │   ├── validate.js         Settings checks shared by the backends
 │   ├── messages.js         UI strings
+│   ├── locales.js          Translations
 │   ├── backends/
 │   │   ├── local.js        Browser-only backend
 │   │   └── server.js       Server backend + streamed frame source
@@ -563,9 +660,10 @@ driftcha/
 | `npm run lint`          | ESLint.                                                                                              |
 | `npm run format`        | Prettier (`format:check` to verify only).                                                            |
 | `npm run typecheck`     | Checks the TypeScript declarations against `test-d/`.                                                |
-| `npm run build`         | Builds the demo site into `dist/`.                                                                   |
+| `npm run build`         | Builds the demo site into `dist/` and the script-tag build into `dist/lib/`.                         |
 | `npm run preview`       | Serves the built `dist/` (with the mock API).                                                        |
 | `npm run serve`         | Builds, then runs the standalone mock server on port 8787 (`PORT` and `HOST` to change).             |
+| `npm run example`       | Runs the example form on port 8788.                                                                  |
 | `npm start`             | Runs the standalone mock server without rebuilding.                                                  |
 | `npm run demo:gif`      | Renders `docs/demo.gif` (`-- --code 1234 --stage color --seconds 3 --scale 2`).                      |
 | `npm run glyph-samples` | Writes clean digit images plus an answer key for OCR/VLM testing (`-- --distortion 0.5 --count 20`). |
@@ -587,7 +685,7 @@ This repository has no published demo.
 _Settings → General → Social preview_; its source is `docs/social-preview.html`.
 
 **Browser support:** current Chrome, Edge, Firefox and Safari. Uses ES2022 class
-fields, `beforeinput`, Pointer Events, streaming `fetch` and Web Workers. Where canvas
+fields, form-associated custom elements, `beforeinput`, Pointer Events, streaming `fetch` and Web Workers. Where canvas
 filters are missing, the color grade falls back to a CSS filter on the canvas element.
 
 ## License
