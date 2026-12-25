@@ -481,11 +481,10 @@ often you read the code correctly with each.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines and [SECURITY.md](SECURITY.md) for
 reporting vulnerabilities. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
-**GitHub Pages:** the included workflow (`.github/workflows/pages.yml`) builds the demo
-and publishes it when you start it by hand (_Actions → Deploy demo → Run workflow_),
-after enabling Pages once under _Settings → Pages → Source: GitHub Actions_. Pages is
-static hosting, so the demo there runs in browser-only mode. This repository has no
-published demo.
+**GitHub Pages:** the included workflow (`.github/workflows/pages.yml`) builds and
+publishes the demo on every push to `main`. Pages is static hosting, so the demo there
+runs in browser-only mode. Enable it once under _Settings → Pages → Source: GitHub Actions_.
+This repository has no published demo.
 
 **Branding:** [`demo/logo.svg`](demo/logo.svg) is the full logo and
 [`demo/favicon.svg`](demo/favicon.svg) a simplified 3×3 mark for 16–32 px.
