@@ -11,7 +11,11 @@ project uses [Semantic Versioning](https://semver.org/).
 - <https://driftcha.pages.dev> runs the demo with the mock server behind it
   (`cloudflare/`: a Pages site and a Durable Object).
 - `scripts/bot-starter.mjs`: a solver skeleton that does the whole protocol.
-- The demo page has a section for bot builders and a permanent link to the repository.
+- New demo page. Its figures run the real code: the noise with your own digits, frozen or
+  colored by direction; the measured motion settings to try yourself; a proof of work;
+  and one round of the protocol against the server, request by request. One switch stops
+  all motion, and it starts off for people who ask for reduced motion.
+- `llms.txt` describes the protocol and the limits for automated solvers.
 
 ### Changed
 
