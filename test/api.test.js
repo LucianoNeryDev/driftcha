@@ -672,3 +672,67 @@ test('the standalone server reads its settings from the environment', () => {
   assert.equal(optionsFromEnv({ DRIFTCHA_CORS: '*' }).cors, '*');
   createApi(options).close();
 });
+
+test('rounds can be played in either order, and both are needed', async () => {
+  const { data: start } = await post('session', {});
+  const { session } = start;
+  let ch = start.challenge;
+  assert.deepEqual(ch.passed, []);
+
+  // A round that doesn't exist is refused and leaves the challenge alone.
+  for (const stage of [-1, 2, 0.5, '1', 'length']) {
+    const bad = await post('reload', { session, challenge: ch.id, nonces: prove(ch, 'reload'), stage });
+    assert.equal(bad.status, 400, String(stage));
+  }
+
+  // Switching needs the proof of work of any reload.
+  let r = await post('reload', { session, challenge: ch.id, nonces: [1, 2, 3, 4], stage: 1 });
+  assert.equal(r.data.result, 'rejected');
+  ch.pow = r.data.pow;
+  r = await post('reload', { session, challenge: ch.id, nonces: prove(ch, 'reload'), stage: 1 });
+  assert.equal(r.data.result, 'reloaded');
+  ch = r.data.challenge;
+  assert.equal(ch.stage, 1);
+  assert.deepEqual(ch.passed, []);
+
+  // Going back and forth brings the same codes, so it adds no difficulty either.
+  const color = answers.get(ch.id);
+  const mono = answers.get(start.challenge.id);
+  for (const [stage, code] of [
+    [0, mono],
+    [1, color]
+  ]) {
+    r = await post('reload', { session, challenge: ch.id, nonces: prove(ch, 'reload'), stage });
+    ch = r.data.challenge;
+    assert.equal(answers.get(ch.id), code);
+    assert.equal(ch.pow.bits, start.challenge.pow.bits);
+  }
+
+  // The color round alone is not a pass.
+  const answer = () =>
+    post('verify', { session, challenge: ch.id, answer: answers.get(ch.id), nonces: prove(ch, 'verify') });
+  r = await answer();
+  assert.equal(r.data.result, 'next');
+  assert.equal(r.data.token, undefined);
+  ch = r.data.challenge;
+  assert.equal(ch.stage, 0);
+  assert.deepEqual(ch.passed, [1]);
+
+  // There is no way back to a round that was read.
+  r = await post('reload', { session, challenge: ch.id, nonces: prove(ch, 'reload'), stage: 1 });
+  assert.equal(r.status, 400);
+
+  r = await answer();
+  assert.equal(r.data.result, 'solved');
+  assert.equal(typeof r.data.token, 'string');
+});
+
+test('switching rounds on an expired challenge still switches', async () => {
+  const at = await serve({ minSolveTime: 0, challengeTtl: 40 });
+  const { data: start } = await post('session', {}, { at });
+  await sleep(60);
+  const ch = start.challenge;
+  const r = await post('reload', { session: start.session, challenge: ch.id, nonces: [], stage: 1 }, { at });
+  assert.equal(r.data.result, 'expired');
+  assert.equal(r.data.challenge.stage, 1);
+});
