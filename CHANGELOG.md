@@ -15,6 +15,18 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ### Security
 
+- Mock server: a verify or reload request naming a challenge other than the live one
+  used to get a brand new code, which made it a reload without the proof of work or the
+  penalty. It now gets `expired` with the challenge that is still live; a new code is
+  issued only after the old one has timed out.
+- Mock server: IPv6 clients are counted per /64 for rate limits, session caps and
+  proof-of-work penalties (`clientKey()`), and IPv4-mapped addresses count as IPv4. One
+  IPv6 subscriber could previously rotate through its range for a fresh budget each time.
+- Mock server: frame stream opens are rate limited (`rateLimit.streams`, default 60 per
+  minute). Each open builds a new noise scene, about 10 ms of CPU, and was unlimited.
+- Mock server: pass tokens are parsed strictly. A token with extra `.parts` or trailing
+  characters is refused, and a non-string `token` is `invalid-token` instead of HTTP 500.
+- Mock server: responses carry `X-Content-Type-Options: nosniff`.
 - Mock server speed bumps. They slow bots down rather than stop them:
   - Minimum solve time (`minSolveTime`, default 4 s): an answer sent sooner after the
     challenge's first streamed frame, or before any frame, is refused unread with the
@@ -32,6 +44,19 @@ project uses [Semantic Versioning](https://semver.org/).
   (`noise`, `jitter`, short dot lives) also make the digits unreadable for people, so
   the README now describes Driftcha as a speed bump rather than a defense. See
   "Measured: how easily can the digits be cut out?" in the README.
+
+### Fixed
+
+- Mock server: requests no longer hang when a body parser such as `express.json()` is
+  mounted before the middleware; the parsed `req.body` is used.
+- Mock server: the frame stream no longer stops at once when something mounted earlier
+  has read the request to its end.
+- Mock server: an oversized body gets its HTTP 413 answer instead of a reset connection.
+- Mock server: `createApi()` refuses settings that cannot work (no stages, `fps: 0`,
+  `pow.bits: 0`, …) with a `RangeError`, instead of answering HTTP 500 later or
+  rendering as fast as the timer allows.
+- Mock server: an exception while rendering a frame (for example from an `onFrame`
+  hook) ends that stream instead of the process.
 
 ### Added
 

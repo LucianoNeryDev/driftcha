@@ -234,7 +234,7 @@ POST /api/siteverify { token } ─────────► signature, expiry,
 
 | Method & path          | Body                                     | Response                                                           |
 | ---------------------- | ---------------------------------------- | ------------------------------------------------------------------ |
-| `GET /api/health`      |                                          | `{ ok: true }`                                                     |
+| `GET /api/health`      |                                          | `{ ok: true, mode: 'mock' }`                                       |
 | `POST /api/session`    | `{ replace? }`                           | `{ session, stages, challenge }`                                   |
 | `GET /api/stream`      | query: `session`, `challenge`            | Binary frame stream (see [`src/core/codec.js`](src/core/codec.js)) |
 | `POST /api/verify`     | `{ session, challenge, answer, nonces }` | `{ result, challenge?, pow?, token? }`                             |
@@ -244,7 +244,13 @@ POST /api/siteverify { token } ─────────► signature, expiry,
 `result` is one of `wrong`, `next`, `solved`, `reloaded`, `expired`, `rejected`
 (bad proof of work) or `early` (answer sent before the minimum solve time; it was not
 checked and the challenge stays live). A challenge object never contains the code.
-Over a rate limit, `session`, `verify` and `reload` answer HTTP 429 with `Retry-After`.
+A request that names a challenge other than the session's live one gets `expired`
+together with the live challenge; a new code is only issued once the old one has timed
+out. Over a rate limit, `session`, `verify`, `reload` and `stream` answer HTTP 429 with
+`Retry-After`.
+
+The middleware reads the JSON body itself (at most 8 kB). Mounted after a body parser
+such as `express.json()`, it uses the `req.body` that parser left.
 
 ### What the server enforces
 
@@ -261,30 +267,34 @@ Over a rate limit, `session`, `verify` and `reload` answer HTTP 429 with `Retry-
   - **Minimum solve time.** An answer sent less than 4 s after the challenge's first
     streamed frame (or before any frame) is refused unread. People take about 8 s. A
     bot can simply wait, but it can't go faster than that.
-  - **Rate limits per client IP.** 20 verify / reload requests and 10 new sessions per
-    minute, on top of the open-session cap.
+  - **Rate limits per client IP.** 20 verify / reload requests, 10 new sessions and 60
+    stream opens per minute, on top of the open-session cap. IPv6 clients are counted
+    per /64, because one subscriber usually has that whole range to rotate through.
 - Pass tokens are HMAC-signed, expire after two minutes, and verify only once.
 - Limits: open sessions per IP, total sessions, concurrent streams, request body size,
   and challenge / session lifetimes.
 
 ### `createApi(options)`
 
-| Option             | Default          | Description                                                                                             |
-| ------------------ | ---------------- | ------------------------------------------------------------------------------------------------------- |
-| `stages`           | `DEFAULT_STAGES` | Rounds to play.                                                                                         |
-| `length`           | `4`              | Digits per code.                                                                                        |
-| `pow`              | `POW`            | `bits`, `count`, `bitsPerWrong`, `bitsPerReload`, `maxPenaltyBits`, `penaltyWindow`.                    |
-| `fps`              | `30`             | Stream frame rate.                                                                                      |
-| `secret`           | random           | HMAC key for pass tokens. Set it if tokens must survive restarts.                                       |
-| `challengeTtl`     | 5 min            | Challenge lifetime.                                                                                     |
-| `sessionTtl`       | 15 min           | Idle session lifetime.                                                                                  |
-| `tokenTtl`         | 2 min            | Pass token lifetime.                                                                                    |
-| `maxSessions`      | `1000`           | Total open sessions.                                                                                    |
-| `maxSessionsPerIp` | `30`             | Open sessions per client IP.                                                                            |
-| `maxStreams`       | `64`             | Concurrent frame streams.                                                                               |
-| `minSolveTime`     | 4 s              | Earliest answer after the first streamed frame. `0` disables.                                           |
-| `rateLimit`        | see description  | Per IP per `window` (1 min): `attempts` (20 verify + reload), `sessions` (10). `Infinity` disables one. |
-| `clientIp`         | socket address   | `req => string`. Behind a reverse proxy, read its client-address header, or everyone shares one IP.     |
+| Option             | Default          | Description                                                                                                                          |
+| ------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `stages`           | `DEFAULT_STAGES` | Rounds to play.                                                                                                                      |
+| `length`           | `4`              | Digits per code.                                                                                                                     |
+| `pow`              | `POW`            | `bits`, `count`, `bitsPerWrong`, `bitsPerReload`, `maxPenaltyBits`, `penaltyWindow`.                                                 |
+| `fps`              | `30`             | Stream frame rate.                                                                                                                   |
+| `secret`           | random           | HMAC key for pass tokens. Set it if tokens must survive restarts.                                                                    |
+| `challengeTtl`     | 5 min            | Challenge lifetime.                                                                                                                  |
+| `sessionTtl`       | 15 min           | Idle session lifetime.                                                                                                               |
+| `tokenTtl`         | 2 min            | Pass token lifetime.                                                                                                                 |
+| `maxSessions`      | `1000`           | Total open sessions.                                                                                                                 |
+| `maxSessionsPerIp` | `30`             | Open sessions per client IP.                                                                                                         |
+| `maxStreams`       | `64`             | Concurrent frame streams.                                                                                                            |
+| `minSolveTime`     | 4 s              | Earliest answer after the first streamed frame. `0` disables.                                                                        |
+| `rateLimit`        | see description  | Per IP per `window` (1 min): `attempts` (20 verify + reload), `sessions` (10), `streams` (60 stream opens). `Infinity` disables one. |
+| `clientIp`         | socket address   | `req => string`. Behind a reverse proxy, read its client-address header, or everyone shares one IP. IPv6 is counted per /64.         |
+
+`createApi()` throws a `RangeError` for settings that cannot work (no stages, `fps` or
+`pow.bits` out of range, and so on) instead of failing later inside a request.
 
 The server draws digits from built-in vector stroke skeletons
 ([`src/core/vector-glyphs.js`](src/core/vector-glyphs.js)) because Node.js has no canvas

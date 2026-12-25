@@ -1,18 +1,20 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { createApi } from '../server/api.js';
+import { clientKey, createApi } from '../server/api.js';
 import { solvePowSync } from '../src/pow/pow.js';
 import { FrameDecoder } from '../src/core/codec.js';
+import { DEFAULT_STAGES } from '../src/config.js';
 
 const answers = new Map();
 const servers = [];
 let base;
 
 /** Starts a mock server on a free port and returns its API base URL. */
-async function serve(options) {
+async function serve(options, handler) {
   const api = createApi({ pow: { bits: 6 }, onChallenge: c => answers.set(c.id, c.code), ...options });
-  const server = http.createServer((req, res) => api.middleware(req, res, () => res.writeHead(404).end()));
+  const run = (req, res) => api.middleware(req, res, () => res.writeHead(404).end());
+  const server = http.createServer((req, res) => (handler ? handler(req, res, run) : run(req, res)));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   servers.push({ api, server });
   return `http://127.0.0.1:${server.address().port}/api`;
@@ -265,4 +267,204 @@ test('wrong answers raise the proof of work faster, per IP', async () => {
   assert.equal((await post('session', {}, { at })).data.challenge.pow.bits, 9);
   const other = await post('session', {}, { at, headers: { 'x-test-ip': 'b' } });
   assert.equal(other.data.challenge.pow.bits, 4);
+});
+
+test('a stale challenge id does not hand out a new code', async () => {
+  let issued = 0;
+  const at = await serve({
+    minSolveTime: 0,
+    onChallenge: c => {
+      issued++;
+      answers.set(c.id, c.code);
+    }
+  });
+  const { data: start } = await post('session', {}, { at });
+  const { session, challenge: ch } = start;
+  assert.equal(issued, 1);
+
+  // Without the fix this was a reload that skipped the proof of work and the penalty.
+  for (const action of ['verify', 'reload']) {
+    const r = await post(action, { session, challenge: 'stale', answer: '0000', nonces: [] }, { at });
+    assert.equal(r.data.result, 'expired');
+    assert.equal(r.data.challenge.id, ch.id);
+    assert.equal(r.data.challenge.pow.bits, ch.pow.bits);
+  }
+  assert.equal(issued, 1);
+
+  // The live challenge still takes its answer.
+  const r = await post(
+    'verify',
+    { session, challenge: ch.id, answer: answers.get(ch.id), nonces: prove(ch, 'verify') },
+    { at }
+  );
+  assert.equal(r.data.result, 'next');
+});
+
+test('an expired challenge is replaced', async () => {
+  const at = await serve({ minSolveTime: 0, challengeTtl: 60 });
+  const { data: start } = await post('session', {}, { at });
+  const ch = start.challenge;
+  await sleep(90);
+  const r = await post(
+    'verify',
+    { session: start.session, challenge: ch.id, answer: answers.get(ch.id), nonces: prove(ch, 'verify') },
+    { at }
+  );
+  assert.equal(r.data.result, 'expired');
+  assert.notEqual(r.data.challenge.id, ch.id);
+});
+
+test('works behind a body parser that already read the request', async () => {
+  // Stands in for express.json(): reads and parses the body, then calls the middleware.
+  const parsed = (req, res, run) => {
+    const chunks = [];
+    req.on('data', chunk => chunks.push(chunk));
+    req.on('end', () => {
+      req.body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+      run(req, res);
+    });
+  };
+  const at = await serve({ minSolveTime: 0 }, parsed);
+  const { status, data: start } = await post('session', {}, { at });
+  assert.equal(status, 200);
+  const ch = start.challenge;
+
+  // The stream must not stop just because the request was read to its end.
+  await readOneFrame(start.session, ch, at);
+
+  const r = await post(
+    'verify',
+    { session: start.session, challenge: ch.id, answer: answers.get(ch.id), nonces: prove(ch, 'verify') },
+    { at }
+  );
+  assert.equal(r.data.result, 'next');
+});
+
+test('oversized and odd bodies get a clean answer', async () => {
+  const big = await fetch(`${base}/session`, { method: 'POST', body: 'x'.repeat(100_000) });
+  assert.equal(big.status, 413);
+  assert.match((await big.json()).error, /too large/);
+
+  // Same without a Content-Length to go by.
+  const chunked = await new Promise((resolve, reject) => {
+    const url = new URL(`${base}/session`);
+    const req = http.request(
+      { host: url.hostname, port: url.port, path: url.pathname, method: 'POST' },
+      res => {
+        res.resume();
+        res.on('end', () => resolve(res.statusCode));
+      }
+    );
+    req.on('error', reject);
+    req.write('x'.repeat(5000));
+    req.end('x'.repeat(5000));
+  });
+  assert.equal(chunked, 413);
+
+  // JSON that is not an object counts as an empty body.
+  const array = await fetch(`${base}/verify`, { method: 'POST', body: '[1,2,3]' });
+  assert.equal(array.status, 404);
+});
+
+test('stream opens are rate limited', async () => {
+  const at = await serve({ rateLimit: { streams: 2 } });
+  const { data: start } = await post('session', {}, { at });
+  await readOneFrame(start.session, start.challenge, at);
+  await readOneFrame(start.session, start.challenge, at);
+  const res = await fetch(`${at}/stream?session=${start.session}&challenge=${start.challenge.id}`);
+  assert.equal(res.status, 429);
+  assert.ok(Number(res.headers.get('retry-after')) > 0);
+  await res.body?.cancel();
+});
+
+test('a failing inspection hook ends the stream, not the process', async t => {
+  t.mock.method(console, 'error', () => {});
+  const at = await serve({
+    onFrame: () => {
+      throw new Error('hook failed');
+    }
+  });
+  const { data: start } = await post('session', {}, { at });
+  const res = await fetch(`${at}/stream?session=${start.session}&challenge=${start.challenge.id}`);
+  const reader = res.body.getReader();
+  let done = false;
+  while (!done) ({ done } = await reader.read());
+  assert.equal((await fetch(`${at}/health`)).status, 200);
+});
+
+test('unusable settings are refused up front', () => {
+  for (const options of [
+    { stages: [] },
+    { length: 0 },
+    { fps: 0 },
+    { pow: { bits: 0 } },
+    { pow: { count: 0 } },
+    { minSolveTime: 10, challengeTtl: 5 },
+    { rateLimit: { attempts: 0 } },
+    { stages: [{ id: 'x', label: 'x', description: 'x', color: false, plates: 0 }] }
+  ]) {
+    assert.throws(() => createApi(options), RangeError, JSON.stringify(options));
+  }
+});
+
+test('clients are keyed per IPv4 address and per IPv6 /64', async () => {
+  assert.equal(clientKey('203.0.113.7'), '203.0.113.7');
+  assert.equal(clientKey('::ffff:203.0.113.7'), '203.0.113.7');
+  assert.equal(clientKey('2001:db8:1:2:aaaa:bbbb:cccc:dddd'), '2001:db8:1:2::/64');
+  assert.equal(clientKey('2001:db8:1:2::1'), '2001:db8:1:2::/64');
+  assert.equal(clientKey('2001:0db8:0001:0002:0:0:0:9'), '2001:db8:1:2::/64');
+  assert.equal(clientKey('2001:db8:1:3::1'), '2001:db8:1:3::/64');
+  assert.equal(clientKey('2001:db8::1'), '2001:db8:0:0::/64');
+  assert.equal(clientKey('::1'), '0:0:0:0::/64');
+  assert.equal(clientKey('fe80::1%eth0'), 'fe80:0:0:0::/64');
+  assert.equal(clientKey('proxy-supplied-id'), 'proxy-supplied-id');
+  assert.equal(clientKey(undefined), 'unknown');
+
+  // Rotating addresses inside one /64 does not buy a new budget.
+  const at = await serve({
+    rateLimit: { sessions: 2 },
+    clientIp: req => req.headers['x-test-ip']
+  });
+  const from = ip => post('session', {}, { at, headers: { 'x-test-ip': ip } });
+  assert.equal((await from('2001:db8:1:2::1')).status, 200);
+  assert.equal((await from('2001:db8:1:2::2')).status, 200);
+  assert.equal((await from('2001:db8:1:2:ffff::3')).status, 429);
+  assert.equal((await from('2001:db8:1:3::1')).status, 200);
+});
+
+test('pass tokens are parsed strictly', async () => {
+  const at = await serve({ minSolveTime: 0, stages: [DEFAULT_STAGES[0]] });
+  const solve = async () => {
+    const { data: start } = await post('session', {}, { at });
+    const ch = start.challenge;
+    const r = await post(
+      'verify',
+      { session: start.session, challenge: ch.id, answer: answers.get(ch.id), nonces: prove(ch, 'verify') },
+      { at }
+    );
+    assert.equal(r.data.result, 'solved');
+    return r.data.token;
+  };
+  const token = await solve();
+  const invalid = { success: false, error: 'invalid-token' };
+
+  for (const bad of [
+    `${token}.extra`,
+    `${token}=`,
+    `${token}A`,
+    { token },
+    [token],
+    42,
+    null,
+    'x'.repeat(5000)
+  ]) {
+    const r = await post('siteverify', { token: bad }, { at });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.data, invalid);
+  }
+  // None of those spent the real token.
+  assert.equal((await post('siteverify', { token }, { at })).data.success, true);
+
+  // A token from another server (another key) is not accepted.
+  assert.deepEqual((await post('siteverify', { token: await solve() })).data, invalid);
 });
