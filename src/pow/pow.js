@@ -4,7 +4,9 @@ import { createSha256 } from './sha256.js';
  * Proof of work: find `count` distinct nonces such that SHA-256(prefix + nonce)
  * starts with `bits` zero bits. The search runs in a Web Worker so the noise
  * animation keeps running smoothly; if workers are unavailable (old engine,
- * strict CSP) it falls back to time-sliced work on the main thread.
+ * strict CSP) it falls back to time-sliced work on the main thread. A search can
+ * be given up through an AbortSignal, so a removed widget stops burning CPU and
+ * does not hold up the next one.
  *
  * This module has no DOM dependencies at import time, so `checkPow` can also
  * verify proofs on a Node.js server.
@@ -43,9 +45,9 @@ self.onmessage = (event) => {
   self.postMessage({ id, nonces: found });
 };`;
 
-let worker; // undefined: not tried yet; null: unavailable
+let worker; // undefined: not started; null: unavailable
 let nextJobId = 0;
-const jobs = new Map(); // id -> { prefix, bits, count, onProgress, resolve, reject }
+const jobs = new Map(); // id -> { prefix, bits, count, onProgress, signal, resolve, reject }
 
 function getWorker() {
   if (worker !== undefined) return worker;
@@ -70,10 +72,14 @@ function getWorker() {
       // Blocked or crashed: use the main thread from now on, including for queued jobs.
       event.preventDefault();
       w.terminate();
+      if (worker !== w) return; // already replaced
       worker = null;
       for (const [id, job] of jobs) {
         jobs.delete(id);
-        solveOnMainThread(job.prefix, job.bits, job.count, job.onProgress).then(job.resolve, job.reject);
+        solveOnMainThread(job.prefix, job.bits, job.count, job.onProgress, job.signal).then(
+          job.resolve,
+          job.reject
+        );
       }
     };
     worker = w;
@@ -83,6 +89,31 @@ function getWorker() {
   return worker;
 }
 
+/**
+ * The worker runs one search at a time and cannot be interrupted, so giving a job
+ * up means ending the worker. Jobs still wanted are handed to a fresh one.
+ */
+function restartWorker() {
+  if (!worker) return;
+  worker.terminate();
+  worker = undefined;
+  if (!jobs.size) return; // the next solvePow() starts a new worker
+  const w = getWorker();
+  for (const [id, job] of jobs) {
+    if (w) {
+      w.postMessage({ id, prefix: job.prefix, bits: job.bits, count: job.count });
+    } else {
+      jobs.delete(id);
+      solveOnMainThread(job.prefix, job.bits, job.count, job.onProgress, job.signal).then(
+        job.resolve,
+        job.reject
+      );
+    }
+  }
+}
+
+const abortReason = signal => signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
+
 let channel = null;
 const waiting = [];
 
@@ -90,21 +121,28 @@ const waiting = [];
 function yieldToBrowser() {
   if (!channel) {
     channel = new MessageChannel();
-    channel.port1.onmessage = () => waiting.shift()?.();
+    channel.port1.onmessage = () => {
+      waiting.shift()?.();
+      // Node.js: a port with a listener keeps the process alive. Hold it only
+      // while a search is waiting for its next turn.
+      if (!waiting.length) channel.port1.unref?.();
+    };
   }
   return new Promise(resolve => {
     waiting.push(resolve);
+    channel.port1.ref?.();
     channel.port2.postMessage(0);
   });
 }
 
-async function solveOnMainThread(prefix, bits, count, onProgress) {
+async function solveOnMainThread(prefix, bits, count, onProgress, signal) {
   const shift = 32 - bits;
   const expected = count * Math.pow(2, bits);
   const found = [];
   let nonce = 0;
   await yieldToBrowser(); // let the busy state paint first
   while (found.length < count) {
+    if (signal?.aborted) throw abortReason(signal);
     nonce = searchNonces(sha256, prefix, shift, nonce, count, found, 12);
     onProgress(Math.max(found.length / count, Math.min(0.96, nonce / expected)));
     if (found.length < count) await yieldToBrowser();
@@ -121,15 +159,36 @@ function assertParams(bits, count) {
 /**
  * Finds `count` nonces for `prefix` at difficulty `bits`.
  * @param {(progress: number) => void} [onProgress] called with 0..1 estimates
+ * @param {AbortSignal} [signal] gives the search up; the promise then rejects with
+ *   the signal's reason (an `AbortError` by default)
  * @returns {Promise<number[]>}
  */
-export function solvePow(prefix, bits, count, onProgress = () => {}) {
+export function solvePow(prefix, bits, count, onProgress = () => {}, signal) {
   assertParams(bits, count);
+  if (signal?.aborted) return Promise.reject(abortReason(signal));
   const w = getWorker();
-  if (!w) return solveOnMainThread(prefix, bits, count, onProgress);
+  if (!w) return solveOnMainThread(prefix, bits, count, onProgress, signal);
   return new Promise((resolve, reject) => {
     const id = ++nextJobId;
-    jobs.set(id, { prefix, bits, count, onProgress, resolve, reject });
+    const onAbort = () => {
+      if (!jobs.delete(id)) return;
+      reject(abortReason(signal));
+      restartWorker();
+    };
+    const settle = fn => value => {
+      signal?.removeEventListener('abort', onAbort);
+      fn(value);
+    };
+    jobs.set(id, {
+      prefix,
+      bits,
+      count,
+      onProgress,
+      signal,
+      resolve: settle(resolve),
+      reject: settle(reject)
+    });
+    signal?.addEventListener('abort', onAbort, { once: true });
     w.postMessage({ id, prefix, bits, count });
   });
 }

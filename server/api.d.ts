@@ -9,6 +9,8 @@ export interface RateLimit {
   attempts: number;
   /** New sessions per window. Default 10; `Infinity` disables. */
   sessions: number;
+  /** Frame stream opens per window. Default 60; `Infinity` disables. */
+  streams: number;
 }
 
 export interface ApiOptions {
@@ -34,12 +36,16 @@ export interface ApiOptions {
    * Earlier answers get `result: 'early'` without being checked. Default 4000; 0 disables.
    */
   minSolveTime?: number;
-  /** Sliding-window limits per client IP; over the limit answers HTTP 429 with Retry-After. */
+  /**
+   * Sliding-window limits per client (an IPv4 address or an IPv6 /64); over the limit
+   * answers HTTP 429 with Retry-After.
+   */
   rateLimit?: Partial<RateLimit>;
   /**
    * Client address used for the per-IP limits and proof-of-work penalties.
    * Default: the socket's remote address. Behind a reverse proxy, read the proxy's
-   * client-address header here, or every visitor shares one IP.
+   * client-address header here, or every visitor shares one IP. The result goes
+   * through `clientKey`, so IPv6 addresses are counted per /64.
    */
   clientIp?: (req: IncomingMessage) => string;
   /** Called with every new challenge, answer included. For tests and inspection only. */
@@ -53,10 +59,23 @@ export interface ApiOptions {
 }
 
 export interface Api {
-  /** Handles `/api/*` routes and calls `next()` for anything else. */
+  /**
+   * Handles `/api/*` routes and calls `next()` for anything else. Reads the JSON body
+   * itself, or uses `req.body` when a body parser ran first.
+   */
   middleware(req: IncomingMessage, res: ServerResponse, next?: () => void): Promise<void>;
   /** Stops timers and open streams. */
   close(): void;
 }
 
+/**
+ * Creates the mock server. Throws a `RangeError` for settings that cannot work
+ * (no stages, `fps` or `pow.bits` out of range, …).
+ */
 export function createApi(options?: ApiOptions): Api;
+
+/**
+ * The key a client address is counted under: an IPv4 address as is (also when
+ * IPv4-mapped), an IPv6 address cut to its /64, anything else unchanged.
+ */
+export function clientKey(address: unknown): string;

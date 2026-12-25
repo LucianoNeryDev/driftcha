@@ -13,6 +13,51 @@ export function diffOf(a, b) {
 
 const spread = list => Math.max(...list) - Math.min(...list);
 
+// Browsers that resist fingerprinting (Tor Browser, Firefox with
+// privacy.resistFingerprinting, …) round event times to a coarse grid: 100 ms in
+// older versions, 16.667 ms (Firefox's figure for one 60 Hz frame) in current ones.
+// Rounded times make a person's rhythm look machine-even: measured in Firefox with
+// the setting on, key presses 256, 294 and 270 ms apart all arrive 316.673 ms apart.
+const COARSE_GRIDS = [100, 16.667, 1000 / 60];
+
+/** Whether every time in `times` (ms) sits on one of the coarse grids. */
+export function clockIsCoarse(times) {
+  if (times.length < 3) return false;
+  return COARSE_GRIDS.some(step =>
+    times.every(t => {
+      const off = t % step;
+      return Math.min(off, step - off) < 0.02;
+    })
+  );
+}
+
+/**
+ * Whether a typing rhythm is free of the marks of a script.
+ * @param {number[]} times when each digit was typed (ms)
+ * @param {number[]} holds how long each digit key was held (ms), where known
+ * @param {boolean} touch virtual keyboards fire down/up almost together: no hold check
+ */
+export function rhythmLooksHuman(times, holds, touch = false) {
+  const sorted = [...times].sort((a, b) => a - b);
+  const gaps = [];
+  for (let i = 1; i < sorted.length; i++) gaps.push(sorted[i] - sorted[i - 1]);
+  // On a coarse clock, equal gaps and zero-length holds are what rounding produces
+  // for anyone, so the evenness checks would turn people away and say nothing.
+  if (clockIsCoarse(sorted)) return true;
+
+  if (gaps.some(g => g < 25)) return false; // faster than a person types
+  const gapSpread = gaps.length >= 3 ? spread(gaps) : Infinity;
+  if (gapSpread < 4) return false; // perfectly even rhythm
+
+  // Physical keyboards: check how long each digit key was held down.
+  if (!touch && holds.length >= 3) {
+    if (holds.filter(h => h < 12).length >= 3) return false; // barely held: scripted keys
+    // Gaps *and* holds both uniform to a few ms: a fixed-delay script.
+    if (gapSpread < 12 && spread(holds) < 8) return false;
+  }
+  return true;
+}
+
 /**
  * Accepts only single digits inserted by trusted `beforeinput` + `input`
  * pairs and keeps its own shadow copy of the value. Setting `.value` from
@@ -120,24 +165,11 @@ export class TypingGuard {
   }
 
   rhythmLooksHuman() {
-    const times = this.typed.map(d => d.t).sort((a, b) => a - b);
-    const gaps = [];
-    for (let i = 1; i < times.length; i++) gaps.push(times[i] - times[i - 1]);
-    if (gaps.some(g => g < 25)) return false; // faster than a person types
-    const gapSpread = gaps.length >= 3 ? spread(gaps) : Infinity;
-    if (gapSpread < 4) return false; // perfectly even rhythm
-
-    // Physical keyboards: check how long each digit key was held down.
-    // (Virtual keyboards fire down/up almost together, so touch is exempt.)
-    if (this.signals.pointerType !== 'touch') {
-      const holds = this.typed.filter(d => d.hold != null).map(d => d.hold);
-      if (holds.length >= 3) {
-        if (holds.filter(h => h < 12).length >= 3) return false; // barely held: scripted keys
-        // Gaps *and* holds both uniform to a few ms: a fixed-delay script.
-        if (gapSpread < 12 && spread(holds) < 8) return false;
-      }
-    }
-    return true;
+    return rhythmLooksHuman(
+      this.typed.map(d => d.t),
+      this.typed.filter(d => d.hold != null).map(d => d.hold),
+      this.signals.pointerType === 'touch'
+    );
   }
 
   handleKeyDown(e) {

@@ -4,33 +4,48 @@ import { FrameDecoder } from '../core/codec.js';
  * Frame source fed by the server's binary frame stream (see core/codec.js).
  * Calls `onReady` after the first frame, `onEnd` if the server closes the
  * stream, and `onError` on network failure. Nothing fires after dispose().
+ *
+ * `setActive(false)` (the renderer calls it when the canvas is out of view or the
+ * tab is hidden) closes the stream after `suspendAfter` ms, so an unwatched widget
+ * stops downloading up to 0.9 MB/s. `setActive(true)` opens it again; the server
+ * then starts a new animation of the same code.
  */
 class RemoteSource {
-  constructor(url, field) {
+  constructor(url, field, suspendAfter) {
+    this.url = url;
     this.width = field.width;
     this.height = field.height;
     this.pixels = new Uint32Array(field.width * field.height);
     this.fresh = false;
     this.ready = false;
     this.disposed = false;
+    this.ended = false;
     this.onReady = null;
     this.onEnd = null;
     this.onError = null;
-    this.controller = new AbortController();
-    this.read(url);
+    this.suspendAfter = suspendAfter;
+    this.suspendTimer = 0;
+    this.controller = null;
+    this.read();
   }
 
-  async read(url) {
+  async read() {
+    const controller = new AbortController();
+    this.controller = controller;
+    const live = () => !this.disposed && this.controller === controller;
     const decoder = new FrameDecoder();
     try {
-      const res = await fetch(url, { signal: this.controller.signal, cache: 'no-store' });
-      if (res.status === 410) return this.end();
-      if (!res.ok || !res.body) throw new Error(`Frame stream failed (HTTP ${res.status})`);
+      const res = await fetch(this.url, { signal: controller.signal, cache: 'no-store' });
+      if (!res.ok || !res.body) {
+        res.body?.cancel().catch(() => {});
+        if (res.status === 410) return live() && this.end();
+        throw Object.assign(new Error(`Frame stream failed (HTTP ${res.status})`), { status: res.status });
+      }
       const reader = res.body.getReader();
       for (;;) {
         const { value, done } = await reader.read();
+        if (!live()) return;
         if (done) return this.end();
-        if (this.disposed) return;
         if (decoder.push(value, this.pixels)) {
           this.fresh = true;
           if (!this.ready) {
@@ -40,12 +55,33 @@ class RemoteSource {
         }
       }
     } catch (err) {
-      if (!this.disposed) this.onError?.(err);
+      if (live()) {
+        this.controller = null;
+        this.onError?.(err);
+      }
     }
   }
 
   end() {
-    if (!this.disposed) this.onEnd?.();
+    this.ended = true;
+    this.controller = null;
+    this.onEnd?.();
+  }
+
+  setActive(active) {
+    clearTimeout(this.suspendTimer);
+    this.suspendTimer = 0;
+    if (this.disposed || this.ended) return;
+    if (active) {
+      if (!this.controller) this.read();
+    } else if (this.controller) {
+      this.suspendTimer = setTimeout(() => {
+        this.suspendTimer = 0;
+        const { controller } = this;
+        this.controller = null; // set first, so the aborted read() sees it is not live
+        controller?.abort();
+      }, this.suspendAfter);
+    }
   }
 
   frame() {
@@ -56,27 +92,34 @@ class RemoteSource {
 
   dispose() {
     this.disposed = true;
-    this.controller.abort();
+    clearTimeout(this.suspendTimer);
+    this.controller?.abort();
+    this.controller = null;
   }
 }
 
 /**
  * Talks to a Driftcha server (see server/api.js). The server picks the code,
  * renders the noise and streams frames; the answer never reaches the page.
- * @param {{ endpoint?: string }} [options] API base URL, default '/api'
+ * @param {{ endpoint?: string, suspendAfter?: number }} [options] `endpoint` is the
+ *   API base URL, default '/api'. `suspendAfter` (ms, default 3000) is how long the
+ *   frame stream stays open after the widget is hidden or scrolled out of view.
  */
-export function createServerBackend({ endpoint = '/api' } = {}) {
+export function createServerBackend({ endpoint = '/api', suspendAfter = 3000 } = {}) {
   const base = endpoint.replace(/\/+$/, '');
+  const abort = new AbortController();
   let session = '';
   let stages = [];
   let current = null;
+  let starting = Promise.resolve();
 
   async function call(path, body) {
     const res = await fetch(`${base}/${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-      cache: 'no-store'
+      cache: 'no-store',
+      signal: abort.signal
     });
     const data = await res.json().catch(() => null);
     if (!res.ok || !data) {
@@ -95,18 +138,25 @@ export function createServerBackend({ endpoint = '/api' } = {}) {
       stageIndex: challenge.stage,
       stages,
       length: challenge.length,
-      source: new RemoteSource(`${base}/stream?${query}`, challenge.field)
+      source: new RemoteSource(`${base}/stream?${query}`, challenge.field, suspendAfter)
     };
+  }
+
+  async function open() {
+    const data = await call('session', session ? { replace: session } : {});
+    session = data.session;
+    stages = data.stages;
+    return adopt(data.challenge);
   }
 
   return {
     kind: 'server',
 
-    async start() {
-      const data = await call('session', session ? { replace: session } : {});
-      session = data.session;
-      stages = data.stages;
-      return adopt(data.challenge);
+    /** One at a time, so each new session replaces the one before it on the server. */
+    start() {
+      const next = starting.then(open, open);
+      starting = next.catch(() => {});
+      return next;
     },
 
     powParams(action) {
@@ -115,7 +165,15 @@ export function createServerBackend({ endpoint = '/api' } = {}) {
     },
 
     async act(action, payload) {
-      const data = await call(action, { session, challenge: current?.id, ...payload });
+      let data;
+      try {
+        data = await call(action, { session, challenge: current?.id, ...payload });
+      } catch (err) {
+        if (err.status !== 404) throw err;
+        // The server no longer knows the session (left idle too long, or the server
+        // restarted). That is an expired code with one more step: a new session.
+        return { result: 'expired', challenge: await this.start(), token: null };
+      }
       if (data.pow && current) current.pow = data.pow; // proofs are single-use; fresh prefixes
       return {
         result: data.result,
@@ -124,6 +182,9 @@ export function createServerBackend({ endpoint = '/api' } = {}) {
       };
     },
 
-    dispose() {}
+    /** Gives up requests still under way. Frame sources are disposed by the widget. */
+    dispose() {
+      abort.abort();
+    }
   };
 }

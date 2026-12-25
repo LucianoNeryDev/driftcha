@@ -9,10 +9,12 @@ const MAX_STEP = 0.05; // s; don't leap forward after a stall or a background ta
  * streamed from a server), upscales them with nearest-neighbour sampling, and
  * applies the colour grade and a faint random tint.
  *
- * The loop pauses while the canvas is scrolled out of view, and the backing
- * store is refit to the element's device-pixel width so dots stay crisp.
+ * The loop pauses while the canvas is scrolled out of view or the tab is hidden,
+ * and tells the source (`setActive`), so a streamed source can stop downloading.
+ * The backing store is refit to the element's device-pixel width so dots stay crisp.
  *
- * A frame source is `{ width, height, frame(t, dt) => Uint32Array | null, dispose() }`.
+ * A frame source is `{ width, height, frame(t, dt) => Uint32Array | null, dispose(),
+ * setActive?(active) }`.
  */
 export class Renderer {
   constructor(canvas) {
@@ -51,6 +53,13 @@ export class Renderer {
       this.resize = new ResizeObserver(() => this.fit());
       this.resize.observe(canvas);
     }
+    this.onVisibility = () => this.sync();
+    document.addEventListener('visibilitychange', this.onVisibility);
+  }
+
+  /** Whether frames are being drawn: started, on screen and in a visible tab. */
+  get active() {
+    return this.running && this.visible && !document.hidden;
   }
 
   /** Switches to a new frame source; the previous one is disposed. */
@@ -58,6 +67,7 @@ export class Renderer {
     if (this.source && this.source !== source) this.source.dispose();
     this.source = source;
     this.color = color;
+    source.setActive?.(this.active);
     if (source.width !== this.width || source.height !== this.height)
       this.setField(source.width, source.height);
     this.grade.retarget(performance.now() / 1000, color, this.rng);
@@ -84,10 +94,12 @@ export class Renderer {
     this.detach();
     this.visibility?.disconnect();
     this.resize?.disconnect();
+    document.removeEventListener('visibilitychange', this.onVisibility);
   }
 
   sync() {
-    const active = this.running && this.visible;
+    const active = this.active;
+    this.source?.setActive?.(active);
     if (active && !this.raf) {
       this.last = 0;
       this.raf = requestAnimationFrame(this.tick);
