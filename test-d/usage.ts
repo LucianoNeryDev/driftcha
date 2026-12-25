@@ -3,6 +3,7 @@ import http from 'node:http';
 import {
   DEFAULT_STAGES,
   checkPow,
+  solvePow,
   createDriftcha,
   createLocalBackend,
   createServerBackend,
@@ -14,7 +15,7 @@ import { clientKey, createApi } from '../server/api.js';
 
 const stages: Stage[] = DEFAULT_STAGES.map(stage => ({ ...stage, decoys: 1 }));
 const local: Backend = createLocalBackend({ stages, length: 5, pow: { bits: 14 } });
-const remote: Backend = createServerBackend({ endpoint: '/api' });
+const remote: Backend = createServerBackend({ endpoint: '/api', suspendAfter: 5000 });
 
 const widget: Driftcha = createDriftcha('#captcha', {
   backend: Math.random() > 0.5 ? local : remote,
@@ -28,6 +29,7 @@ widget.toggleZoom();
 if (widget.solved && widget.token) widget.destroy();
 
 const ok: boolean = checkPow('prefix:', 16, 4, [1, 2, 3, 4]);
+solvePow('prefix:', 8, 1, progress => console.log(progress), AbortSignal.timeout(1000)).then(console.log);
 console.log(ok);
 
 const api = createApi({

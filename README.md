@@ -110,6 +110,12 @@ listens on all network interfaces; set `HOST=127.0.0.1` to keep it to your machi
 Leave out `backend` to run everything in the browser (`createLocalBackend()`).
 TypeScript declarations are included.
 
+In server mode the widget closes the frame stream three seconds after it is scrolled out
+of view or its tab is hidden, and opens it again when it is seen (`suspendAfter` on
+`createServerBackend`, in ms). The code stays the same; the animation starts afresh. If
+the server has dropped the session in the meantime (15 minutes idle by default), the next
+button press starts a new one and says the code expired.
+
 Driftcha isn't published on npm yet. To use it with a bundler, install it from GitHub:
 
 ```bash
@@ -145,6 +151,7 @@ or the shrink button closes it, and anything already typed is kept.
 | `onSuccess`               | `({ challengeId, token }) => void` |                        | All rounds passed. `token` is the server's pass token (`null` in browser-only mode).                              |
 | `onFail`                  | `({ stage, reason }) => void`      |                        | `reason` is `'wrong'` or `'typing'`.                                                                              |
 | `onStageChange`           | `({ index, stage }) => void`       |                        | A round started.                                                                                                  |
+|                           |                                    |                        | An exception thrown by a callback is logged to the console and does not affect the widget.                        |
 | `stages`, `length`, `pow` |                                    |                        | Shorthand for the default local backend's settings.                                                               |
 
 ### Stage parameters

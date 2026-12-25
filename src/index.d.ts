@@ -117,6 +117,11 @@ export interface FrameSource {
   readonly ready: boolean;
   frame(t: number, dt: number): Uint32Array | null;
   dispose(): void;
+  /**
+   * Called when the widget starts or stops drawing (scrolled out of view, hidden
+   * tab, solved). A streamed source uses it to stop downloading while unseen.
+   */
+  setActive?(active: boolean): void;
   onReady?: (() => void) | null;
   onEnd?: (() => void) | null;
   onError?: ((error: unknown) => void) | null;
@@ -174,6 +179,11 @@ export function createLocalBackend(options?: LocalBackendOptions): Backend;
 export interface ServerBackendOptions {
   /** API base URL. Default `'/api'`. */
   endpoint?: string;
+  /**
+   * How long (ms) the frame stream stays open once the widget is scrolled out of view
+   * or its tab is hidden. It reopens when the widget is seen again. Default 3000.
+   */
+  suspendAfter?: number;
 }
 
 /** Talks to a Driftcha server; the answer never reaches the page. */
@@ -210,6 +220,7 @@ export interface DriftchaOptions {
   theme?: 'light' | 'dark';
   /** Focus the code field on mount. Default `false`. */
   autofocus?: boolean;
+  /** An exception thrown by a callback is logged to the console and otherwise ignored. */
   onSuccess?: (result: SuccessResult) => void;
   onFail?: (info: FailInfo) => void;
   onStageChange?: (info: StageChangeInfo) => void;
@@ -247,12 +258,16 @@ export const FIELD: Readonly<FieldSize>;
 export const POW: Readonly<PowConfig>;
 export const DEFAULT_MESSAGES: Readonly<DriftchaMessages>;
 
-/** Finds `count` nonces for `prefix` (in a Web Worker when available). */
+/**
+ * Finds `count` nonces for `prefix` (in a Web Worker when available). Aborting
+ * `signal` gives the search up and rejects with the signal's reason.
+ */
 export function solvePow(
   prefix: string,
   bits: number,
   count: number,
-  onProgress?: (progress: number) => void
+  onProgress?: (progress: number) => void,
+  signal?: AbortSignal
 ): Promise<number[]>;
 
 /** Checks a proof of work. Has no DOM dependencies; works on Node.js. */

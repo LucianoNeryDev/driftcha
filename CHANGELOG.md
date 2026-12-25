@@ -47,6 +47,30 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Widget: an exception thrown by `onSuccess`, `onFail` or `onStageChange` no longer
+  turns a passed or failed round into the "Can't reach the server" screen. It is logged.
+- Widget: the error screen closes the frame stream (it kept downloading behind the
+  screen until the code timed out) and keeps keyboard focus on its Try again button. An
+  answer that arrives while the screen is up, or after `destroy()`, no longer opens a
+  stream nobody sees.
+- Widget (server mode): the frame stream is closed three seconds after the widget is
+  scrolled out of view or its tab is hidden, and reopened when it is seen again
+  (`suspendAfter`). It used to keep downloading up to 0.9 MB/s for the code's lifetime.
+- Widget (server mode): a session the server has dropped (15 minutes idle, or a restart)
+  is replaced on the next button press and reported as an expired code, instead of the
+  "Can't reach the server" screen. Overlapping `restart()` calls no longer leave an
+  extra session on the server, and `destroy()` gives up requests still under way.
+- Proof of work: `destroy()` stops a search in progress. The shared Web Worker runs one
+  search at a time, so an abandoned one (minutes at high difficulty) used to hold up the
+  next widget's. `solvePow()` takes an `AbortSignal` as its fifth argument.
+- Typing check: people using a browser that rounds event times (Firefox with
+  `privacy.resistFingerprinting`, Tor Browser) were refused as "didn't look typed" when
+  their key presses rounded to equal gaps. The evenness checks are skipped when every
+  key time sits on such a grid.
+- Click check: a press held longer than 1.5 s was refused; the limit is now 10 s.
+- Accessibility: the code field is described by the status line, the enlarge button no
+  longer reports a pressed state on top of its changing label, and the digit slots show
+  focus when the widget is inside a shadow root.
 - Mock server: requests no longer hang when a body parser such as `express.json()` is
   mounted before the middleware; the parsed `req.body` is used.
 - Mock server: the frame stream no longer stops at once when something mounted earlier

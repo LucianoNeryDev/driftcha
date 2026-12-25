@@ -60,7 +60,7 @@ const template = id => `
   </div>
   <div class="dc-stage">
     <canvas class="dc-canvas" role="img"></canvas>
-    <button type="button" class="dc-zoom" aria-pressed="false"></button>
+    <button type="button" class="dc-zoom"></button>
     <div class="dc-loading" hidden><span class="dc-spinner"></span></div>
     <div class="dc-overlay" hidden>
       <div class="dc-overlay-icon"></div>
@@ -73,7 +73,7 @@ const template = id => `
     <div class="dc-code">
       <div class="dc-slots" aria-hidden="true"></div>
       <input class="dc-input" type="text" inputmode="numeric" autocomplete="off" autocorrect="off"
-        autocapitalize="off" spellcheck="false" enterkeyhint="next">
+        autocapitalize="off" spellcheck="false" enterkeyhint="next" aria-describedby="${id}-status">
     </div>
     <button type="button" class="dc-btn" data-action="reload">
       ${REFRESH_ICON}<span class="dc-label"></span><span class="dc-progress"></span>
@@ -82,7 +82,7 @@ const template = id => `
       <span class="dc-label"></span><span class="dc-progress"></span>
     </button>
   </div>
-  <p class="dc-status" role="status" aria-live="polite"></p>`;
+  <p class="dc-status" id="${id}-status" role="status" aria-live="polite"></p>`;
 
 const LOADING_DELAY = 150; // ms before the spinner shows, so quick loads don't flash
 
@@ -130,7 +130,9 @@ export class Driftcha {
     this.token = null;
     this.busy = false;
     this.solved = false;
+    this.failed = false; // the error screen is up
     this.destroyed = false;
+    this.teardown = new AbortController(); // gives up a proof of work on destroy()
     this.ticket = 0;
     this.loadingTimer = 0;
     this.cleanups = [];
@@ -167,7 +169,7 @@ export class Driftcha {
       refresh();
     });
     this.listen(document, 'selectionchange', () => {
-      if (document.activeElement === this.input) refresh();
+      if (this.input.matches(':focus')) refresh();
     });
     this.listen(this.slotsEl, 'animationend', () => this.slotsEl.classList.remove('is-shake'));
 
@@ -183,6 +185,7 @@ export class Driftcha {
   destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.teardown.abort();
     clearTimeout(this.loadingTimer);
     for (const off of this.cleanups.splice(0)) off();
     this.typing.dispose();
@@ -264,6 +267,7 @@ export class Driftcha {
   async begin({ focus = true } = {}) {
     const ticket = ++this.ticket;
     this.solved = false;
+    this.failed = false;
     this.token = null;
     this.overlay.hidden = true;
     delete this.root.dataset.state;
@@ -305,7 +309,20 @@ export class Driftcha {
     this.renderSteps();
     this.say(format(this.messages.prompt, { length: this.length, description: stage.description }));
     if (focus) this.input.focus({ preventScroll: true });
-    if (changed) this.callbacks.onStageChange?.({ index: this.stageIndex, stage });
+    if (changed) this.emit('onStageChange', { index: this.stageIndex, stage });
+  }
+
+  /**
+   * Runs one of the page's callbacks. An exception in it is the page's bug, not a
+   * failed challenge: report it and carry on, or it would surface as the widget's
+   * "can't reach the server" screen.
+   */
+  emit(name, detail) {
+    try {
+      this.callbacks[name]?.(detail);
+    } catch (err) {
+      console.error(`Driftcha: ${name} callback threw`, err);
+    }
   }
 
   watch(source) {
@@ -338,19 +355,30 @@ export class Driftcha {
       this.typing.clear();
       this.say(m.typingRejected, 'error');
       this.shake();
-      this.callbacks.onFail?.({ stage: this.stageIndex, reason: 'typing' });
+      this.emit('onFail', { stage: this.stageIndex, reason: 'typing' });
       return;
     }
 
     const stage = this.stageIndex;
-    const outcome = await this.backend.act('verify', { answer: value, nonces });
-    if (!this.destroyed) this.handle(outcome, stage);
+    this.settle(await this.backend.act('verify', { answer: value, nonces }), stage);
   }
 
   async reload(nonces) {
     const stage = this.stageIndex;
-    const outcome = await this.backend.act('reload', { nonces });
-    if (!this.destroyed) this.handle(outcome, stage);
+    this.settle(await this.backend.act('reload', { nonces }), stage);
+  }
+
+  /**
+   * Applies an answer from the backend, unless the widget has moved on while it was
+   * under way (removed, or showing the error screen). The new challenge that came
+   * with it is then closed, or its frame stream would keep downloading unseen.
+   */
+  settle(outcome, stage) {
+    if (this.destroyed || (this.failed && outcome.result !== 'solved')) {
+      outcome.challenge?.source.dispose();
+      return;
+    }
+    this.handle(outcome, stage);
   }
 
   handle(outcome, stage) {
@@ -360,7 +388,7 @@ export class Driftcha {
         this.apply(outcome.challenge);
         this.say(m.wrong, 'error');
         this.shake();
-        this.callbacks.onFail?.({ stage, reason: 'wrong' });
+        this.emit('onFail', { stage, reason: 'wrong' });
         break;
       case 'next':
         this.apply(outcome.challenge);
@@ -390,6 +418,7 @@ export class Driftcha {
   complete(token) {
     const m = this.messages;
     this.solved = true;
+    this.failed = false;
     this.token = token;
     this.input.blur();
     this.setDisabled(true);
@@ -402,17 +431,22 @@ export class Driftcha {
     this.renderSlots();
     this.say(m.success, 'ok');
     this.overlayButton.focus({ preventScroll: true });
-    this.callbacks.onSuccess?.({ challengeId: this.challenge.id, token });
+    this.emit('onSuccess', { challengeId: this.challenge.id, token });
   }
 
   showError(err) {
     const m = this.messages;
     console.warn('Driftcha:', err);
+    this.failed = true;
+    // Disabling the controls drops the focus to <body>; keep it in the widget.
+    const hadFocus = this.root.contains(this.root.getRootNode().activeElement);
     this.setLoading(false);
     this.setDisabled(true);
     this.renderer.stop();
+    this.renderer.detach(); // closes a frame stream that would go on behind the screen
     this.showOverlay('error', m.errorTitle, err?.status === 429 ? err.message : m.errorBody, m.retry);
     this.say(m.networkError, 'error');
+    if (hadFocus) this.overlayButton.focus({ preventScroll: true });
   }
 
   /**
@@ -465,10 +499,16 @@ export class Driftcha {
       bar.style.transform = 'scaleX(0)';
 
       try {
-        const nonces = await solvePow(params.prefix, params.bits, params.count, progress => {
-          bar.style.transform = `scaleX(${progress})`;
-        });
-        if (this.destroyed) return;
+        const nonces = await solvePow(
+          params.prefix,
+          params.bits,
+          params.count,
+          progress => {
+            bar.style.transform = `scaleX(${progress})`;
+          },
+          this.teardown.signal
+        );
+        if (this.destroyed || this.failed) return;
 
         let pass = challenge === this.challenge && checkPow(params.prefix, params.bits, params.count, nonces);
         // Keyboard path: a key pressed and released at the same instant is not a person.
@@ -484,7 +524,7 @@ export class Driftcha {
         button.classList.add('is-ok');
         label.textContent = m.passed;
         await sleep(110);
-        if (this.destroyed) return;
+        if (this.destroyed || this.failed) return;
         this.input.readOnly = false;
         await action(nonces);
       } catch (err) {
@@ -549,8 +589,9 @@ export class Driftcha {
     const zoomed = this.zoomed;
     const label = zoomed ? this.messages.zoomOut : this.messages.zoomIn;
     this.zoomButton.innerHTML = zoomed ? COLLAPSE_ICON : EXPAND_ICON;
+    // The label names the action and changes with the state; a pressed state on top
+    // of that would be announced as "Exit enlarged view, pressed".
     this.zoomButton.setAttribute('aria-label', label);
-    this.zoomButton.setAttribute('aria-pressed', String(zoomed));
     this.zoomButton.title = label;
   }
 
@@ -605,7 +646,8 @@ export class Driftcha {
   renderSlots() {
     const { input, length } = this;
     const value = input.value.slice(0, length);
-    const focused = document.activeElement === input && !input.disabled;
+    // `:focus` also holds inside a shadow root, where document.activeElement is the host.
+    const focused = input.matches(':focus') && !input.disabled;
     const start = Math.min(input.selectionStart ?? value.length, length);
     const end = Math.min(input.selectionEnd ?? start, length);
     const collapsed = start === end;
