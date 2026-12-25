@@ -10,5 +10,5 @@
     "noEmit": true,
     "skipLibCheck": false
   },
-  "files": ["src/index.d.ts", "server/api.d.ts", "test-d/usage.ts"]
+  "files": ["src/index.d.ts", "src/element.d.ts", "src/locales.d.ts", "server/api.d.ts", "test-d/usage.ts"]
 }

@@ -47,6 +47,12 @@ const EXPAND_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" str
 const COLLAPSE_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor"
   stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>`;
 
+const PAUSE_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor"
+  stroke-width="2.6" stroke-linecap="round"><path d="M9 6v12M15 6v12"/></svg>`;
+
+const PLAY_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor" stroke="currentColor"
+  stroke-width="2" stroke-linejoin="round"><path d="M8 5.5v13l10.5-6.5z"/></svg>`;
+
 const template = id => `
   <div class="dc-head">
     <div class="dc-brand">
@@ -60,7 +66,8 @@ const template = id => `
   </div>
   <div class="dc-stage">
     <canvas class="dc-canvas" role="img"></canvas>
-    <button type="button" class="dc-zoom"></button>
+    <button type="button" class="dc-tool dc-pause"></button>
+    <button type="button" class="dc-tool dc-zoom"></button>
     <div class="dc-loading" hidden><span class="dc-spinner"></span></div>
     <div class="dc-overlay" hidden>
       <div class="dc-overlay-icon"></div>
@@ -86,7 +93,11 @@ const template = id => `
 
 const LOADING_DELAY = 150; // ms before the spinner shows, so quick loads don't flash
 
+const MAX_TIMEOUT = 2 ** 31 - 1; // ms; longer timers fire at once
+
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+const prefersReducedMotion = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
 /**
  * @typedef {object} DriftchaOptions
@@ -97,9 +108,17 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
  * @property {object} [pow] proof-of-work tuning, for the default local backend
  * @property {Partial<typeof DEFAULT_MESSAGES>} [messages] UI strings
  * @property {'light' | 'dark'} [theme] force a theme (follows the system by default)
+ * @property {string} [lang] language of `messages`, set as the widget's `lang` attribute
  * @property {boolean} [autofocus=false] focus the code field on mount
+ * @property {boolean} [autoplay] start with the noise moving; by default it starts paused
+ *   for people whose system asks for reduced motion
+ * @property {string} [fieldName] name of a hidden form field that carries the pass token
+ * @property {boolean} [restartable=true] offer "Run again" once solved
+ * @property {{ href?: string, label?: string, onSelect?: (event: MouseEvent) => void }} [alternative]
+ *   another way to get through, for people who can't read the noise
  * @property {(result: { challengeId: string, token: string | null }) => void} [onSuccess]
  *   `token` is the server's pass token (null with the local backend)
+ * @property {(info: { challengeId: string }) => void} [onExpire] the pass token ran out unused
  * @property {(info: { stage: number, reason: 'wrong' | 'typing' }) => void} [onFail]
  * @property {(info: { index: number, stage: object }) => void} [onStageChange]
  */
@@ -119,6 +138,7 @@ export class Driftcha {
       createLocalBackend({ stages: options.stages, length: options.length, pow: options.pow });
     this.callbacks = {
       onSuccess: options.onSuccess,
+      onExpire: options.onExpire,
       onFail: options.onFail,
       onStageChange: options.onStageChange
     };
@@ -135,13 +155,17 @@ export class Driftcha {
     this.teardown = new AbortController(); // gives up a proof of work on destroy()
     this.ticket = 0;
     this.loadingTimer = 0;
+    this.expiryTimer = 0;
+    this.restartable = options.restartable !== false;
+    this.paused = !(options.autoplay ?? !prefersReducedMotion());
     this.cleanups = [];
 
-    this.build(options.theme);
+    this.build(options);
     host.append(this.root);
 
     this.signals = new InputSignals();
     this.renderer = new Renderer(this.canvas);
+    this.renderer.setPaused(this.paused);
     this.typing = new TypingGuard(this.input, {
       length: 4,
       signals: this.signals,
@@ -159,6 +183,14 @@ export class Driftcha {
     this.protect(this.reloadButton, 'reload', nonces => this.reload(nonces));
     this.listen(this.overlayButton, 'click', () => this.restart());
     this.listen(this.zoomButton, 'click', () => this.toggleZoom());
+    this.listen(this.pauseButton, 'click', () => (this.paused ? this.play() : this.pause()));
+    if (this.field) {
+      // Resetting a form leaves hidden fields alone, but the token in it is most likely spent.
+      // (The event doesn't leave a shadow root, so document would miss it there.)
+      this.listen(this.root.getRootNode(), 'reset', e => {
+        if (e.target === this.field.form && this.solved) this.restart({ focus: false });
+      });
+    }
 
     // The slots mirror the transparent input's value, caret and focus.
     const refresh = () => this.renderSlots();
@@ -176,9 +208,30 @@ export class Driftcha {
     this.begin({ focus: options.autofocus === true });
   }
 
-  /** Starts over from the first stage with a fresh session. */
-  restart() {
-    if (!this.destroyed && !this.busy) this.begin();
+  /**
+   * Starts over from the first stage with a fresh session, and moves the focus to the
+   * code field unless told not to.
+   */
+  restart({ focus = true } = {}) {
+    if (!this.destroyed && !this.busy) this.begin({ focus });
+  }
+
+  /** Freezes the noise. The digits can't be read until `play()`. */
+  pause() {
+    this.setPaused(true);
+  }
+
+  /** Sets the noise moving again. */
+  play() {
+    this.setPaused(false);
+  }
+
+  setPaused(paused) {
+    if (this.destroyed || paused === this.paused) return;
+    this.paused = paused;
+    this.renderer.setPaused(paused);
+    this.renderPauseButton();
+    if (this.challenge && !this.solved && !this.failed && !this.input.disabled) this.sayPrompt();
   }
 
   /** Stops everything and removes the widget from the page. */
@@ -187,6 +240,7 @@ export class Driftcha {
     this.destroyed = true;
     this.teardown.abort();
     clearTimeout(this.loadingTimer);
+    clearTimeout(this.expiryTimer);
     for (const off of this.cleanups.splice(0)) off();
     this.typing.dispose();
     this.signals.dispose();
@@ -214,7 +268,7 @@ export class Driftcha {
    */
   zoom() {
     if (this.destroyed || this.zoomed || typeof HTMLDialogElement === 'undefined') return;
-    const focused = this.root.contains(document.activeElement) ? document.activeElement : this.zoomButton;
+    const focused = this.focusedElement() ?? this.zoomButton;
 
     if (!this.dialog) {
       this.dialog = document.createElement('dialog');
@@ -228,7 +282,9 @@ export class Driftcha {
       };
       this.dialog.addEventListener('cancel', exit);
       this.dialog.addEventListener('keydown', e => {
-        if (e.key === 'Escape') exit(e);
+        if (e.key !== 'Escape') return;
+        e.stopPropagation(); // Esc must not also close a modal of the page around us
+        exit(e);
       });
       // A click on the backdrop targets the dialog itself.
       this.dialog.addEventListener('click', e => {
@@ -237,12 +293,15 @@ export class Driftcha {
       this.dialog.addEventListener('close', () => this.unzoom());
     }
 
-    // Keep the page layout stable while the widget is away.
+    // Keep the page layout stable while the widget is away. The dialog opens inside the
+    // placeholder rather than in <body>, so the widget stays in its form and, inside a
+    // shadow root, keeps the stylesheet that was loaded there. Being modal, it shows in
+    // the top layer wherever it sits.
     this.placeholder = document.createElement('div');
     this.placeholder.style.height = `${this.root.offsetHeight}px`;
     this.root.before(this.placeholder);
 
-    document.body.append(this.dialog);
+    this.placeholder.append(this.dialog);
     this.dialog.append(this.root);
     this.root.classList.add('is-zoomed');
     this.dialog.showModal();
@@ -252,14 +311,21 @@ export class Driftcha {
 
   unzoom() {
     if (!this.zoomed) return;
-    const focused = this.root.contains(document.activeElement) ? document.activeElement : this.zoomButton;
-    this.placeholder.replaceWith(this.root);
-    this.placeholder = null;
+    const focused = this.focusedElement() ?? this.zoomButton;
+    const { placeholder } = this;
+    this.placeholder = null; // first: closing the dialog must not come back here
+    placeholder.before(this.root);
     this.root.classList.remove('is-zoomed');
     if (this.dialog.open) this.dialog.close();
-    this.dialog.remove();
+    placeholder.remove();
     this.renderZoomButton();
     focused.focus({ preventScroll: true });
+  }
+
+  /** The focused element inside the widget, also within a shadow root; null if none. */
+  focusedElement() {
+    const active = this.root.getRootNode().activeElement;
+    return active && this.root.contains(active) ? active : null;
   }
 
   // ---------------------------------------------------------------- flow
@@ -268,8 +334,9 @@ export class Driftcha {
     const ticket = ++this.ticket;
     this.solved = false;
     this.failed = false;
-    this.token = null;
+    this.setToken(null);
     this.overlay.hidden = true;
+    this.pauseButton.hidden = false;
     delete this.root.dataset.state;
     this.setDisabled(true);
     this.setLoading(true);
@@ -307,9 +374,47 @@ export class Driftcha {
 
     this.typing.clear();
     this.renderSteps();
-    this.say(format(this.messages.prompt, { length: this.length, description: stage.description }));
+    this.sayPrompt();
     if (focus) this.input.focus({ preventScroll: true });
     if (changed) this.emit('onStageChange', { index: this.stageIndex, stage });
+  }
+
+  sayPrompt() {
+    const m = this.messages;
+    if (this.paused) return this.say(m.paused);
+    const { description } = this.stageText(this.stages[this.stageIndex]);
+    this.say(format(m.prompt, { length: this.length, description }));
+  }
+
+  /** A stage's label and description, translated where `messages.stages` has them. */
+  stageText({ id, label, description }) {
+    return { label, description, ...this.messages.stages?.[id] };
+  }
+
+  /**
+   * Keeps the pass token and its form field in step, and withdraws the token once the
+   * server would no longer take it: better to ask again than to fail the whole form.
+   */
+  setToken(token, expiresIn = null) {
+    clearTimeout(this.expiryTimer);
+    this.token = token;
+    if (this.field) this.field.value = token ?? '';
+    if (!token || !(expiresIn > 0)) return;
+    // A little early, so a form sent at the last moment still gets through.
+    const margin = Math.min(5000, expiresIn / 10);
+    this.expiryTimer = setTimeout(() => this.expire(), Math.min(expiresIn - margin, MAX_TIMEOUT));
+  }
+
+  expire() {
+    const m = this.messages;
+    this.solved = false;
+    this.setToken(null);
+    this.typing.clear();
+    delete this.root.dataset.state;
+    this.showOverlay('expired', m.expiredTitle, m.expiredBody, m.retry);
+    this.renderSteps();
+    this.say(m.expiredTitle, 'error');
+    this.emit('onExpire', { challengeId: this.challenge.id });
   }
 
   /**
@@ -393,12 +498,17 @@ export class Driftcha {
       case 'next':
         this.apply(outcome.challenge);
         this.say(
-          format(m.stagePassed, { done: stage + 1, description: this.stages[this.stageIndex].description }),
+          this.paused
+            ? m.paused
+            : format(m.stagePassed, {
+                done: stage + 1,
+                description: this.stageText(this.stages[this.stageIndex]).description
+              }),
           'ok'
         );
         break;
       case 'solved':
-        this.complete(outcome.token);
+        this.complete(outcome.token, outcome.expiresIn);
         break;
       case 'reloaded':
         this.apply(outcome.challenge);
@@ -415,11 +525,11 @@ export class Driftcha {
     }
   }
 
-  complete(token) {
+  complete(token, expiresIn) {
     const m = this.messages;
     this.solved = true;
     this.failed = false;
-    this.token = token;
+    this.setToken(token, expiresIn);
     this.input.blur();
     this.setDisabled(true);
     this.setLoading(false);
@@ -430,7 +540,8 @@ export class Driftcha {
     this.renderSteps();
     this.renderSlots();
     this.say(m.success, 'ok');
-    this.overlayButton.focus({ preventScroll: true });
+    // Without a button, keep the place in the page, so Tab goes on to the next field.
+    (this.restartable ? this.overlayButton : this.root).focus({ preventScroll: true });
     this.emit('onSuccess', { challengeId: this.challenge.id, token });
   }
 
@@ -439,12 +550,15 @@ export class Driftcha {
     console.warn('Driftcha:', err);
     this.failed = true;
     // Disabling the controls drops the focus to <body>; keep it in the widget.
-    const hadFocus = this.root.contains(this.root.getRootNode().activeElement);
+    const hadFocus = !!this.focusedElement();
     this.setLoading(false);
     this.setDisabled(true);
     this.renderer.stop();
     this.renderer.detach(); // closes a frame stream that would go on behind the screen
-    this.showOverlay('error', m.errorTitle, err?.status === 429 ? err.message : m.errorBody, m.retry);
+    let body = m.errorBody;
+    if (err?.status === 429)
+      body = err.retryAfter ? format(m.tooMany, { seconds: err.retryAfter }) : m.tryLater;
+    this.showOverlay('error', m.errorTitle, body, m.retry);
     this.say(m.networkError, 'error');
     if (hadFocus) this.overlayButton.focus({ preventScroll: true });
   }
@@ -546,11 +660,13 @@ export class Driftcha {
 
   // ---------------------------------------------------------------- view
 
-  build(theme) {
+  build({ theme, lang, fieldName, alternative }) {
     const m = this.messages;
     const root = document.createElement('div');
     root.className = 'driftcha';
+    root.tabIndex = -1; // can take the focus from script, not a Tab stop
     if (theme) root.dataset.theme = theme;
+    if (lang) root.lang = lang;
     root.innerHTML = template(`dc${++instances}`);
     const $ = selector => root.querySelector(selector);
 
@@ -565,6 +681,7 @@ export class Driftcha {
     this.overlay = $('.dc-overlay');
     this.overlayButton = $('.dc-overlay-button');
     this.zoomButton = $('.dc-zoom');
+    this.pauseButton = $('.dc-pause');
     this.verifyButton = $('[data-action="verify"]');
     this.reloadButton = $('[data-action="reload"]');
     this.stepEls = [];
@@ -583,6 +700,35 @@ export class Driftcha {
     this.dialog = null;
     this.zoomButton.hidden = typeof HTMLDialogElement === 'undefined';
     this.renderZoomButton();
+    this.renderPauseButton();
+
+    this.field = null;
+    if (fieldName) {
+      this.field = document.createElement('input');
+      this.field.type = 'hidden';
+      this.field.name = fieldName;
+      root.append(this.field);
+    }
+    if (alternative) root.append(this.buildAlternative(alternative));
+  }
+
+  /** A link (or a button, without `href`) to another way through. */
+  buildAlternative({ href, label = this.messages.alternative, onSelect }) {
+    const control = document.createElement(href ? 'a' : 'button');
+    control.className = 'dc-alt';
+    if (href) control.href = href;
+    else control.type = 'button';
+    control.textContent = label;
+    if (onSelect) this.listen(control, 'click', onSelect);
+    return control;
+  }
+
+  renderPauseButton() {
+    const label = this.paused ? this.messages.play : this.messages.pause;
+    this.pauseButton.innerHTML = this.paused ? PLAY_ICON : PAUSE_ICON;
+    this.pauseButton.classList.toggle('is-paused', this.paused);
+    this.pauseButton.setAttribute('aria-label', label);
+    this.pauseButton.title = label;
   }
 
   renderZoomButton() {
@@ -608,7 +754,7 @@ export class Driftcha {
       num.textContent = String(i + 1);
       const name = document.createElement('span');
       name.className = 'dc-step-name';
-      name.textContent = stage.label;
+      name.textContent = this.stageText(stage).label;
       item.append(num, name);
       this.stepsEl.append(item);
       return item;
@@ -668,7 +814,9 @@ export class Driftcha {
     this.overlay.querySelector('.dc-overlay-title').textContent = title;
     this.overlay.querySelector('.dc-overlay-body').textContent = body;
     this.overlayButton.textContent = button;
+    this.overlayButton.hidden = kind === 'done' && !this.restartable;
     this.overlay.hidden = false;
+    this.pauseButton.hidden = true; // behind the screen, and nothing moves there
   }
 
   setLoading(on) {

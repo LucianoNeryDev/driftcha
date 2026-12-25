@@ -1,4 +1,5 @@
 import { createDriftcha, createLocalBackend, createServerBackend } from '../src/index.js';
+import { LOCALES } from '../src/locales.js';
 import { mountExplainer } from './explainer.js';
 
 const API = './api';
@@ -6,6 +7,7 @@ const MAX_EVENTS = 7;
 
 const eventsList = document.getElementById('events');
 const note = document.getElementById('mode-note');
+const language = document.getElementById('language');
 const options = [...document.querySelectorAll('.mode-option')];
 
 const NOTES = {
@@ -61,9 +63,11 @@ async function hasServer() {
 }
 
 let widget = null;
+let currentMode = '';
 
 function mount(mode, serverAvailable) {
   widget?.destroy();
+  currentMode = mode;
   for (const option of options) {
     const selected = option.dataset.mode === mode;
     option.setAttribute('aria-checked', String(selected));
@@ -73,8 +77,12 @@ function mount(mode, serverAvailable) {
   document.getElementById('modes-table').dataset.active = mode;
 
   widget = createDriftcha('#captcha', {
-    backend: mode === 'server' ? createServerBackend({ endpoint: API }) : createLocalBackend(),
+    lang: language.value,
+    messages: LOCALES[language.value],
+    backend:
+      mode === 'server' ? createServerBackend({ endpoint: API, action: 'demo' }) : createLocalBackend(),
     onStageChange: ({ index, stage }) => logEvent('onStageChange', `round ${index + 1}: ${stage.id}`),
+    onExpire: ({ challengeId }) => logEvent('onExpire', `challenge ${challengeId}`),
     onFail: ({ stage, reason }) => logEvent('onFail', `round ${stage + 1}: ${reason}`),
     onSuccess: ({ challengeId, token }) => {
       logEvent('onSuccess', token ? `token ${token.slice(0, 16)}…` : `challenge ${challengeId}`);
@@ -93,6 +101,7 @@ for (const option of options) {
     if (option.getAttribute('aria-checked') !== 'true') mount(option.dataset.mode, serverAvailable);
   });
 }
+language.addEventListener('change', () => mount(currentMode, serverAvailable));
 mount(serverAvailable ? 'server' : 'local', serverAvailable);
 
 // On GitHub Pages (<user>.github.io/<repo>/), link back to the repository.

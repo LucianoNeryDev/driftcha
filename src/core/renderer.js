@@ -11,6 +11,8 @@ const MAX_STEP = 0.05; // s; don't leap forward after a stall or a background ta
  *
  * The loop pauses while the canvas is scrolled out of view or the tab is hidden,
  * and tells the source (`setActive`), so a streamed source can stop downloading.
+ * `setPaused(true)` freezes it on request; a new source still gets its first frame drawn,
+ * so there is noise to look at rather than a black box.
  * The backing store is refit to the element's device-pixel width so dots stay crisp.
  *
  * A frame source is `{ width, height, frame(t, dt) => Uint32Array | null, dispose(),
@@ -36,6 +38,8 @@ export class Renderer {
     this.source = null;
     this.color = false;
     this.running = false;
+    this.paused = false;
+    this.drawn = false; // whether the current source has shown a frame
     this.visible = true;
     this.raf = 0;
     this.last = 0;
@@ -57,9 +61,9 @@ export class Renderer {
     document.addEventListener('visibilitychange', this.onVisibility);
   }
 
-  /** Whether frames are being drawn: started, on screen and in a visible tab. */
+  /** Whether frames are being drawn: started, not paused, on screen and in a visible tab. */
   get active() {
-    return this.running && this.visible && !document.hidden;
+    return this.running && this.visible && !document.hidden && !(this.paused && this.drawn);
   }
 
   /** Switches to a new frame source; the previous one is disposed. */
@@ -67,10 +71,11 @@ export class Renderer {
     if (this.source && this.source !== source) this.source.dispose();
     this.source = source;
     this.color = color;
-    source.setActive?.(this.active);
+    this.drawn = false;
     if (source.width !== this.width || source.height !== this.height)
       this.setField(source.width, source.height);
     this.grade.retarget(performance.now() / 1000, color, this.rng);
+    this.sync();
   }
 
   /** Disposes the current source but keeps its last frame on screen. */
@@ -86,6 +91,11 @@ export class Renderer {
 
   stop() {
     this.running = false;
+    this.sync();
+  }
+
+  setPaused(paused) {
+    this.paused = paused;
     this.sync();
   }
 
@@ -152,8 +162,10 @@ export class Renderer {
     if (pixels) {
       this.raw32.set(pixels);
       this.rawCtx.putImageData(this.image, 0, 0);
+      this.drawn = true;
     }
     if (this.image) this.paint(t, dt);
+    if (this.paused && this.drawn) this.sync();
   }
 
   paint(t, dt) {

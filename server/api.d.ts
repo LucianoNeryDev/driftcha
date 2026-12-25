@@ -31,6 +31,20 @@ export interface ApiOptions {
   maxSessions?: number;
   maxSessionsPerIp?: number;
   maxStreams?: number;
+  /** Concurrent frame streams per client. Default 16. */
+  maxStreamsPerIp?: number;
+  /**
+   * When set, `POST /api/siteverify` answers only callers that send the same string as
+   * `secret` in the body. Unset: anyone who can reach the endpoint can spend a token.
+   */
+  siteverifySecret?: string;
+  /** Where spent pass tokens are remembered. Default: `memoryTokenStore()`. */
+  tokenStore?: TokenStore;
+  /**
+   * Other origins whose pages may use the widget endpoints (never `siteverify`):
+   * `'*'`, an origin, a list of origins, or a function. Unset: same origin only.
+   */
+  cors?: string | readonly string[] | ((origin: string) => boolean | Promise<boolean>);
   /**
    * Minimum ms between a challenge's first streamed frame and an accepted answer.
    * Earlier answers get `result: 'early'` without being checked. Default 4000; 0 disables.
@@ -58,12 +72,51 @@ export interface ApiOptions {
   onFrame?: (info: { challenge: string; index: number; owner: Uint8Array }) => void;
 }
 
+/** Remembers spent pass tokens. Share one between processes that share a `secret`. */
+export interface TokenStore {
+  /**
+   * True for the first claim of `id`, false for every later one, at least until
+   * `expiresAt` (ms since the epoch). Must be atomic, like Redis `SET NX PXAT`.
+   */
+  claim(id: string, expiresAt: number): boolean | Promise<boolean>;
+}
+
+export type TokenError =
+  'invalid-token' | 'expired-token' | 'already-used' | 'action-mismatch' | 'hostname-mismatch';
+
+export type TokenResult =
+  | {
+      success: true;
+      challengeId: string;
+      issuedAt: string;
+      /** The `action` the widget was set up with, or `null`. */
+      action: string | null;
+      /**
+       * Host name from the Origin header of the page that started the session, or `null`.
+       * Browsers set it truthfully; a script can send any value.
+       */
+      hostname: string | null;
+    }
+  | { success: false; error: TokenError };
+
+export interface TokenExpectations {
+  /** Refuse (without spending) a token made for another action. */
+  action?: string;
+  /** Refuse (without spending) a token earned on another host name. */
+  hostname?: string;
+}
+
 export interface Api {
   /**
    * Handles `/api/*` routes and calls `next()` for anything else. Reads the JSON body
    * itself, or uses `req.body` when a body parser ran first.
    */
   middleware(req: IncomingMessage, res: ServerResponse, next?: () => void): Promise<void>;
+  /**
+   * Checks a pass token and spends it: `POST /api/siteverify` without the HTTP request,
+   * for a backend in the same process. Rejects only when the `tokenStore` fails.
+   */
+  verifyToken(token: unknown, expected?: TokenExpectations): Promise<TokenResult>;
   /** Stops timers and open streams. */
   close(): void;
 }
@@ -73,6 +126,9 @@ export interface Api {
  * (no stages, `fps` or `pow.bits` out of range, …).
  */
 export function createApi(options?: ApiOptions): Api;
+
+/** The default `tokenStore`: spent tokens in this process's memory. */
+export function memoryTokenStore(): TokenStore;
 
 /**
  * The key a client address is counted under: an IPv4 address as is (also when

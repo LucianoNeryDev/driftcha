@@ -1,14 +1,31 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { clientKey, createApi } from '../server/api.js';
+import { clientKey, createApi, memoryTokenStore } from '../server/api.js';
+import { optionsFromEnv } from '../server/env.js';
 import { solvePowSync } from '../src/pow/pow.js';
 import { FrameDecoder } from '../src/core/codec.js';
 import { DEFAULT_STAGES } from '../src/config.js';
 
 const answers = new Map();
 const servers = [];
+const apis = new Map(); // port -> what createApi() returned
 let base;
+
+/** Solves a one-round session and returns the `solved` answer with its token. */
+async function solve(at, { body = {}, headers } = {}) {
+  const { data: start } = await post('session', body, { at, headers });
+  const ch = start.challenge;
+  const r = await post(
+    'verify',
+    { session: start.session, challenge: ch.id, answer: answers.get(ch.id), nonces: prove(ch, 'verify') },
+    { at }
+  );
+  assert.equal(r.data.result, 'solved');
+  return r.data;
+}
+
+const oneRound = { minSolveTime: 0, stages: [DEFAULT_STAGES[0]] };
 
 /** Starts a mock server on a free port and returns its API base URL. */
 async function serve(options, handler) {
@@ -17,6 +34,7 @@ async function serve(options, handler) {
   const server = http.createServer((req, res) => (handler ? handler(req, res, run) : run(req, res)));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   servers.push({ api, server });
+  apis.set(server.address().port, api);
   return `http://127.0.0.1:${server.address().port}/api`;
 }
 
@@ -401,6 +419,11 @@ test('unusable settings are refused up front', () => {
     { pow: { count: 0 } },
     { minSolveTime: 10, challengeTtl: 5 },
     { rateLimit: { attempts: 0 } },
+    { maxStreamsPerIp: 0 },
+    { siteverifySecret: '' },
+    { tokenStore: {} },
+    { cors: 'https://example.com/' },
+    { cors: ['example.com'] },
     { stages: [{ id: 'x', label: 'x', description: 'x', color: false, plates: 0 }] }
   ]) {
     assert.throws(() => createApi(options), RangeError, JSON.stringify(options));
@@ -433,19 +456,8 @@ test('clients are keyed per IPv4 address and per IPv6 /64', async () => {
 });
 
 test('pass tokens are parsed strictly', async () => {
-  const at = await serve({ minSolveTime: 0, stages: [DEFAULT_STAGES[0]] });
-  const solve = async () => {
-    const { data: start } = await post('session', {}, { at });
-    const ch = start.challenge;
-    const r = await post(
-      'verify',
-      { session: start.session, challenge: ch.id, answer: answers.get(ch.id), nonces: prove(ch, 'verify') },
-      { at }
-    );
-    assert.equal(r.data.result, 'solved');
-    return r.data.token;
-  };
-  const token = await solve();
+  const at = await serve(oneRound);
+  const { token } = await solve(at);
   const invalid = { success: false, error: 'invalid-token' };
 
   for (const bad of [
@@ -466,5 +478,197 @@ test('pass tokens are parsed strictly', async () => {
   assert.equal((await post('siteverify', { token }, { at })).data.success, true);
 
   // A token from another server (another key) is not accepted.
-  assert.deepEqual((await post('siteverify', { token: await solve() })).data, invalid);
+  assert.deepEqual((await post('siteverify', { token: (await solve(at)).token })).data, invalid);
+});
+
+test('deleting a session frees its slot and closes its stream', async () => {
+  const at = await serve({ maxSessionsPerIp: 1, rateLimit: { sessions: 3 } });
+  const { data: start } = await post('session', {}, { at });
+  assert.equal((await post('session', {}, { at })).status, 429);
+  const stream = await fetch(`${at}/stream?session=${start.session}&challenge=${start.challenge.id}`);
+
+  const remove = id => fetch(`${at}/session?session=${id}`, { method: 'DELETE' });
+  assert.equal((await remove(start.session)).status, 204);
+  const reader = stream.body.getReader();
+  while (!(await reader.read()).done);
+  assert.equal((await post('verify', { session: start.session }, { at })).status, 404);
+
+  // Unknown ids look the same, and closing does not hand back the session budget.
+  assert.equal((await remove('nope')).status, 204);
+  assert.equal((await post('session', {}, { at })).status, 200);
+  const over = await post('session', {}, { at });
+  assert.equal(over.status, 429);
+  assert.ok(over.headers.get('retry-after'));
+});
+
+test('one client cannot take every stream slot', async () => {
+  const at = await serve({
+    maxStreams: 3,
+    maxStreamsPerIp: 2,
+    clientIp: req => req.headers['x-test-ip']
+  });
+  const open = async ip => {
+    const headers = { 'x-test-ip': ip };
+    const { data } = await post('session', {}, { at, headers });
+    return fetch(`${at}/stream?session=${data.session}&challenge=${data.challenge.id}`, { headers });
+  };
+  const first = await open('192.0.2.1');
+  assert.equal(first.status, 200);
+  assert.equal((await open('192.0.2.1')).status, 200);
+  const third = await open('192.0.2.1');
+  assert.equal(third.status, 429);
+  assert.match((await third.json()).error, /too many open streams/i);
+  assert.equal((await open('192.0.2.2')).status, 200);
+
+  // Closing one makes room again.
+  await first.body.cancel();
+  await sleep(100);
+  const again = await open('192.0.2.1');
+  assert.equal(again.status, 200);
+});
+
+test('siteverify can require a secret', async () => {
+  const at = await serve({ ...oneRound, siteverifySecret: 'hunter2' });
+  const { token } = await solve(at);
+  const refused = { success: false, error: 'invalid-secret' };
+  for (const secret of [undefined, '', 'hunter', 'hunter22', 42, ['hunter2']]) {
+    assert.deepEqual((await post('siteverify', { token, secret }, { at })).data, refused);
+  }
+  // None of those spent the token.
+  assert.equal((await post('siteverify', { token, secret: 'hunter2' }, { at })).data.success, true);
+});
+
+test('tokens carry the action, the host name and their lifetime', async () => {
+  const at = await serve({ ...oneRound, tokenTtl: 90_000 });
+  const { token, expiresIn } = await solve(at, {
+    body: { action: 'sign-up' },
+    headers: { Origin: 'https://shop.example:8443' }
+  });
+  assert.equal(expiresIn, 90_000);
+
+  const check = extra => post('siteverify', { token, ...extra }, { at }).then(r => r.data);
+  assert.deepEqual(await check({ action: 'login' }), { success: false, error: 'action-mismatch' });
+  assert.deepEqual(await check({ hostname: 'evil.example' }), {
+    success: false,
+    error: 'hostname-mismatch'
+  });
+  const ok = await check({ action: 'sign-up', hostname: 'shop.example' });
+  assert.equal(ok.success, true);
+  assert.equal(ok.action, 'sign-up');
+  assert.equal(ok.hostname, 'shop.example');
+
+  // Neither is required; both are null when unknown.
+  const plain = await post('siteverify', { token: (await solve(at)).token }, { at });
+  assert.equal(plain.data.success, true);
+  assert.equal(plain.data.action, null);
+  assert.equal(plain.data.hostname, null);
+  // An expected action also refuses a token that names none.
+  const unnamed = await solve(at);
+  assert.equal(
+    (await post('siteverify', { token: unnamed.token, action: 'login' }, { at })).data.error,
+    'action-mismatch'
+  );
+
+  for (const action of ['', 'a b', 'x'.repeat(65), 7, {}]) {
+    assert.equal((await post('session', { action }, { at })).status, 400, JSON.stringify(action));
+  }
+});
+
+test('verifyToken checks and spends a token without HTTP', async () => {
+  const at = await serve(oneRound);
+  const api = apis.get(Number(new URL(at).port));
+  const { token } = await solve(at, { body: { action: 'login' } });
+  assert.equal((await api.verifyToken(token, { action: 'other' })).error, 'action-mismatch');
+  assert.equal((await api.verifyToken(token, { action: 'login' })).success, true);
+  assert.equal((await api.verifyToken(token)).error, 'already-used');
+  assert.equal((await post('siteverify', { token }, { at })).data.error, 'already-used');
+  assert.equal((await api.verifyToken(undefined)).error, 'invalid-token');
+});
+
+test('a shared token store stops a token being spent on two servers', async () => {
+  const shared = memoryTokenStore();
+  // Asynchronous, as a store behind a network connection is.
+  const tokenStore = { claim: async (...args) => shared.claim(...args) };
+  const options = { ...oneRound, secret: 'same key', tokenStore };
+  const [a, b] = [await serve(options), await serve(options)];
+  const { token } = await solve(a);
+  const spent = await Promise.all([a, b, a, b].map(at => post('siteverify', { token }, { at })));
+  assert.equal(spent.filter(r => r.data.success).length, 1);
+  assert.equal(spent.filter(r => r.data.error === 'already-used').length, 3);
+});
+
+test('a token is not accepted when the store is down', async t => {
+  t.mock.method(console, 'error', () => {});
+  const at = await serve({
+    ...oneRound,
+    tokenStore: {
+      claim: () => Promise.reject(new Error('connection refused'))
+    }
+  });
+  const { token } = await solve(at);
+  const r = await post('siteverify', { token }, { at });
+  assert.equal(r.status, 500);
+  assert.deepEqual(r.data, { error: 'internal error' });
+});
+
+test('CORS headers go to allowed origins only, and never to siteverify', async () => {
+  const good = 'https://shop.example';
+  const at = await serve({ ...oneRound, cors: [good] });
+  const ask = (path, method, origin) => fetch(`${at}/${path}`, { method, headers: { Origin: origin } });
+
+  const preflight = await ask('session', 'OPTIONS', good);
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('access-control-allow-origin'), good);
+  assert.match(preflight.headers.get('access-control-allow-methods'), /DELETE/);
+  assert.match(preflight.headers.get('access-control-allow-headers'), /content-type/i);
+  assert.match(preflight.headers.get('vary'), /origin/i);
+
+  const session = await ask('session', 'POST', good);
+  assert.equal(session.headers.get('access-control-allow-origin'), good);
+  assert.match(session.headers.get('access-control-expose-headers'), /retry-after/i);
+  // The stream writes its own headers.
+  const data = await session.json();
+  const stream = await ask(`stream?session=${data.session}&challenge=${data.challenge.id}`, 'GET', good);
+  assert.equal(stream.headers.get('access-control-allow-origin'), good);
+  await stream.body.cancel();
+
+  for (const [path, method, origin] of [
+    ['session', 'OPTIONS', 'https://evil.example'],
+    ['session', 'POST', 'https://evil.example'],
+    ['siteverify', 'POST', good],
+    ['siteverify', 'OPTIONS', good]
+  ]) {
+    const res = await ask(path, method, origin);
+    assert.equal(res.headers.get('access-control-allow-origin'), null, `${method} ${path} ${origin}`);
+    await res.body?.cancel();
+  }
+
+  // Off by default; '*' and a function also work.
+  assert.equal(
+    (await fetch(`${base}/health`, { headers: { Origin: good } })).headers.get('access-control-allow-origin'),
+    null
+  );
+  for (const cors of ['*', origin => origin.endsWith('.example')]) {
+    const res = await fetch(`${await serve({ cors })}/health`, { headers: { Origin: good } });
+    assert.equal(res.headers.get('access-control-allow-origin'), good);
+  }
+});
+
+test('the standalone server reads its settings from the environment', () => {
+  assert.deepEqual(optionsFromEnv({ DRIFTCHA_SECRET: '', DRIFTCHA_CORS: ' ' }), {});
+  const options = optionsFromEnv({
+    DRIFTCHA_SECRET: 'a',
+    DRIFTCHA_SITEVERIFY_SECRET: 'b',
+    DRIFTCHA_CORS: 'https://a.example, https://b.example',
+    DRIFTCHA_CLIENT_IP_HEADER: 'X-Forwarded-For'
+  });
+  assert.equal(options.secret, 'a');
+  assert.equal(options.siteverifySecret, 'b');
+  assert.deepEqual(options.cors, ['https://a.example', 'https://b.example']);
+  const from = header =>
+    options.clientIp({ headers: { 'x-forwarded-for': header }, socket: { remoteAddress: '10.0.0.1' } });
+  assert.equal(from('6.6.6.6, 203.0.113.7'), '203.0.113.7'); // the first entry is the client's own claim
+  assert.equal(from(undefined), '10.0.0.1');
+  assert.equal(optionsFromEnv({ DRIFTCHA_CORS: '*' }).cors, '*');
+  createApi(options).close();
 });
