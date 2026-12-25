@@ -3,60 +3,78 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Driftcha — motion-defined noise CAPTCHA</title>
+    <title>Driftcha: a CAPTCHA that only exists in motion</title>
     <meta
       name="description"
-      content="A CAPTCHA where every frame is pure noise and the digits only exist in motion."
+      content="Every single frame is noise. The code only exists in motion. An open-source CAPTCHA experiment with a live server, open to people and bots."
     />
-    <meta name="color-scheme" content="light dark" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0a0a0a" />
+    <link rel="canonical" href="https://driftcha.pages.dev/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://driftcha.pages.dev/" />
+    <meta property="og:title" content="Driftcha: a CAPTCHA that only exists in motion" />
+    <meta
+      property="og:description"
+      content="Every single frame is noise. The code only exists in motion. Try it, or point a bot at it."
+    />
+    <meta property="og:image" content="https://driftcha.pages.dev/card.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="The Driftcha wordmark above the code 7149, its dots colored by the direction they drift in"
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="alternate" type="text/plain" href="./llms.txt" />
     <link rel="icon" type="image/svg+xml" href="./demo/favicon.svg" />
+    <link rel="preload" href="/fonts/martian-mono-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="./src/driftcha.css" />
     <link rel="stylesheet" href="./demo/demo.css" />
   </head>
   <body>
-    <header class="site-header wrap">
-      <a class="brand" href="./">
-        <img src="./demo/logo.svg" alt="" width="30" height="30" />
-        <span>Driftcha</span>
-      </a>
-      <nav class="site-nav">
-        <a href="#how">How it works</a>
-        <a href="#limits">Modes</a>
-        <a href="#bots">For bots</a>
+    <a class="skip" href="#captcha">skip to the CAPTCHA</a>
+
+    <header class="bar">
+      <nav aria-label="Main">
+        <a href="#bots">bots</a>
+        <a href="#use">use it</a>
         <a href="https://github.com/LucianoNeryDev/driftcha">GitHub</a>
       </nav>
+      <button type="button" id="motion-switch" class="switch" aria-pressed="true">
+        motion <span class="switch-state">on</span>
+      </button>
     </header>
 
-    <main class="wrap">
+    <main class="page">
       <section class="hero">
-        <div class="hero-copy">
-          <p class="eyebrow">Open-source CAPTCHA experiment</p>
-          <h1>Every frame is static.<br /><span class="accent">The digits only exist in motion.</span></h1>
-          <p class="lede">
-            Driftcha hides a four-digit code in a field of flickering dots. Freeze any single frame and you
-            get uniform noise. Let it play, and your visual system pulls the digits right out of it.
+        <div class="intro">
+          <h1 class="wordmark" translate="no">
+            <canvas id="wordmark" aria-hidden="true"></canvas><span>Driftcha</span>
+          </h1>
+
+          <p class="statement">
+            <span>a CAPTCHA where every <mark>single frame</mark> is noise.</span>
+            <span>the code only exists <mark>in motion</mark>.</span>
+            <span>freeze it and it is gone.</span>
           </p>
-          <ul class="checks">
-            <li>Two rounds: black-and-white, then full color</li>
-            <li>Server mode: frames are streamed, the answer never reaches the page</li>
-            <li>Proof-of-work on every button press</li>
-            <li>Zero runtime dependencies, MIT licensed</li>
-          </ul>
+          <p class="note">
+            <strong>experimental.</strong> a short motion-analysis script reads it in seconds. treat it as a
+            speed bump, never as your only defense.
+          </p>
         </div>
 
-        <div class="hero-demo">
-          <div class="mode">
-            <div class="mode-switch" role="radiogroup" aria-label="Where challenges come from">
-              <button type="button" class="mode-option" data-mode="server" role="radio" aria-checked="false">
-                Mock server
-              </button>
-              <button type="button" class="mode-option" data-mode="local" role="radio" aria-checked="false">
-                Browser only
+        <div class="try">
+          <div class="toolbar">
+            <div class="tabs" id="mode" role="radiogroup" aria-label="Where challenges come from">
+              <button type="button" role="radio" data-mode="server" aria-checked="false">mock server</button>
+              <button type="button" role="radio" data-mode="local" aria-checked="false" tabindex="-1">
+                browser only
               </button>
             </div>
             <label class="language">
-              Language
-              <select id="language" autocomplete="off">
+              <span class="visually-hidden">Language of the widget</span>
+              <select id="language" name="language" autocomplete="off">
                 <option value="en" lang="en">English</option>
                 <option value="de" lang="de">Deutsch</option>
                 <option value="es" lang="es">Español</option>
@@ -65,188 +83,600 @@
                 <option value="pt" lang="pt">Português</option>
               </select>
             </label>
-            <p id="mode-note" class="mode-note"></p>
           </div>
+          <p id="mode-note" class="hint"></p>
           <div id="captcha"></div>
-          <section class="events" aria-labelledby="events-title">
-            <h2 id="events-title">Callback events</h2>
-            <ol id="events" class="events-list">
-              <li class="events-empty">Pass or miss a round to see the widget's callbacks here.</li>
-            </ol>
-          </section>
+          <ol id="events" class="log" aria-label="Callback events">
+            <li class="log-empty">the widget’s callbacks appear here.</li>
+          </ol>
+        </div>
+
+        <div class="start">
+          <div class="panels" id="start">
+            <div class="tabs" role="tablist" aria-label="Ways to start">
+              <button type="button" role="tab" id="start-bot" aria-selected="true">bot</button>
+              <button type="button" role="tab" id="start-site" aria-selected="false" tabindex="-1">
+                your site
+              </button>
+              <button type="button" role="tab" id="start-local" aria-selected="false" tabindex="-1">
+                run it
+              </button>
+            </div>
+            <div role="tabpanel" aria-labelledby="start-bot">
+              <div class="command">
+                <pre translate="no"><code id="cmd-bot">git clone https://github.com/LucianoNeryDev/driftcha
+cd driftcha
+node scripts/bot-starter.mjs</code></pre>
+                <button type="button" class="copy" command="--copy" commandfor="cmd-bot">copy</button>
+                <span class="visually-hidden" role="status"></span>
+              </div>
+            </div>
+            <div role="tabpanel" aria-labelledby="start-site" hidden>
+              <div class="command">
+                <pre translate="no"><code id="cmd-site">npm install github:LucianoNeryDev/driftcha</code></pre>
+                <button type="button" class="copy" command="--copy" commandfor="cmd-site">copy</button>
+                <span class="visually-hidden" role="status"></span>
+              </div>
+            </div>
+            <div role="tabpanel" aria-labelledby="start-local" hidden>
+              <div class="command">
+                <pre translate="no"><code id="cmd-local">git clone https://github.com/LucianoNeryDev/driftcha
+cd driftcha
+npm install &amp;&amp; npm run dev</code></pre>
+                <button type="button" class="copy" command="--copy" commandfor="cmd-local">copy</button>
+                <span class="visually-hidden" role="status"></span>
+              </div>
+            </div>
+          </div>
+
+          <p class="links">
+            <a class="out" href="https://github.com/LucianoNeryDev/driftcha">GitHub</a>
+            <a class="out" href="https://github.com/LucianoNeryDev/driftcha#readme">README</a>
+            <a class="out" href="./llms.txt">llms.txt</a>
+          </p>
         </div>
       </section>
 
-      <section id="how" class="section">
-        <div class="section-head">
-          <h2>How it works</h2>
+      <section id="how" class="topic">
+        <div class="rail">
+          <h2>only in motion</h2>
+          <p>every pixel is a dot that lives for less than 0.6 seconds, then re-rolls.</p>
           <p>
-            Every pixel is a dot that lives for a fraction of a second. The background is cut into patches
-            that drift in random directions; inside each digit the dots drift the same speed, another way.
+            <b>all dots move at the same speed.</b> inside a digit they move in another direction. that is the
+            whole signal.
           </p>
         </div>
+        <div class="work">
+          <div class="toolbar">
+            <div class="tabs" id="motion-view" role="radiogroup" aria-label="How to show the noise">
+              <button type="button" role="radio" data-view="play" aria-checked="true">play</button>
+              <button type="button" role="radio" data-view="freeze" aria-checked="false" tabindex="-1">
+                freeze
+              </button>
+              <button type="button" role="radio" data-view="direction" aria-checked="false" tabindex="-1">
+                direction
+              </button>
+            </div>
+            <label class="own-code">
+              your code
+              <input
+                id="motion-code"
+                name="code"
+                type="text"
+                inputmode="numeric"
+                maxlength="4"
+                autocomplete="off"
+                placeholder="0000"
+              />
+            </label>
+          </div>
+          <p class="hint"><span id="motion-note"></span> <b class="do">hold the picture to freeze it.</b></p>
+          <canvas
+            id="motion-field"
+            class="field"
+            role="img"
+            aria-label="A field of black-and-white noise. Four digits can be seen in it only while it moves."
+          ></canvas>
+          <pre
+            translate="no"
+            class="code"
+          ><code data-lang="js">// src/core/layer.js: a digit tries 12 directions and keeps the one
+// that differs most from the background underneath
+const speed = this.scene.randomSpeed(); <mark>// same range as the background</mark>
+let best = -1;
+for (let k = 0; k &lt; 12; k++) {
+  const a = rng.range(0, TAU);
+  const vx = Math.cos(a) * speed;
+  const vy = Math.sin(a) * speed;
+  const rel = this.minRelativeSpeed(vx, vy);
+  if (rel > best) {
+    best = rel;
+    this.vx = vx;
+    this.vy = vy;
+  }
+}</code></pre>
+        </div>
+      </section>
 
-        <div class="figures" id="explainer">
-          <figure class="fig">
-            <canvas data-fig="still" role="img" aria-label="A single frozen frame: uniform noise"></canvas>
-            <figcaption>
-              <span class="fig-no">Fig. 1</span>
-              <b>One frame.</b> Freeze it and there is nothing to find. No pixel, region or color differs from
-              the rest.
-            </figcaption>
-          </figure>
-          <figure class="fig">
-            <canvas data-fig="live" role="img" aria-label="The same noise, playing"></canvas>
-            <figcaption>
-              <span class="fig-no">Fig. 2</span>
-              <b>In motion.</b> The same dots, playing. Four digits surface the moment they move.
-            </figcaption>
-          </figure>
-          <figure class="fig">
+      <section id="measured" class="topic">
+        <div class="rail">
+          <h2>machine against person</h2>
+          <p>
+            a probe that sees only the stream tells digits from background with <mark>93%</mark> accuracy. 50%
+            is a guess.
+          </p>
+          <p><b>harder settings stop people at about the same point.</b> there is no gap to tune for.</p>
+          <p>
+            <a
+              class="out"
+              href="https://github.com/LucianoNeryDev/driftcha#measured-how-easily-can-the-digits-be-cut-out"
+              >how it was measured</a
+            >
+          </p>
+        </div>
+        <div class="work">
+          <p class="hint">five settings of the same engine. <b class="do">pick one and try to read it.</b></p>
+          <div class="bars">
+            <div class="bars-head" aria-hidden="true">
+              <span>setting</span><span class="scale"><i>50% guess</i><i>100%</i></span
+              ><span>probe</span><span>a person</span>
+            </div>
+            <div id="settings" role="radiogroup" aria-label="Motion settings">
+              <button type="button" role="radio" aria-checked="true" class="bar-row" data-setting="default">
+                <span>default</span><span class="meter" style="--v: 93"></span><span>93%</span
+                ><span>2 s per digit</span>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked="false"
+                tabindex="-1"
+                class="bar-row"
+                data-setting="short"
+              >
+                <span>short-lived dots</span><span class="meter" style="--v: 85"></span><span>85%</span
+                ><span class="dim">not tested</span>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked="false"
+                tabindex="-1"
+                class="bar-row"
+                data-setting="noise"
+              >
+                <span>half noise</span><span class="meter" style="--v: 78"></span><span>78%</span
+                ><span class="dim">not tested</span>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked="false"
+                tabindex="-1"
+                class="bar-row"
+                data-setting="mixed"
+              >
+                <span>noise and jitter</span><span class="meter" style="--v: 72"></span><span>72%</span
+                ><span>1–2 digits wrong</span>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked="false"
+                tabindex="-1"
+                class="bar-row"
+                data-setting="heavy"
+              >
+                <span>more of both</span><span class="meter" style="--v: 59"></span><span>59%</span
+                ><span>unreadable</span>
+              </button>
+            </div>
+          </div>
+          <div class="reading">
             <canvas
-              data-fig="flow"
+              id="measured-field"
+              class="field"
               role="img"
-              aria-label="The same noise tinted by direction of motion; the digits stand out"
+              aria-label="Noise drawn with the chosen setting"
             ></canvas>
-            <figcaption>
-              <span class="fig-no">Fig. 3</span>
-              <b>Tinted by direction.</b> What your eyes work out on their own: the digits drift against the
-              patches around them. Background muted for clarity.
-            </figcaption>
-          </figure>
-        </div>
-        <div class="fig-tools">
-          <button type="button" id="explainer-shuffle">New sample</button>
-          <span
-            >Rendered live in your browser by the same engine. Fig. 3 uses the engine's ground truth.</span
-          >
-        </div>
-
-        <h3 class="sub">Defenses</h3>
-        <dl class="specs">
-          <div class="spec">
-            <dt>Uniform frames</dt>
-            <dd>
-              Digits and background share dot speed, lifetime, color and direction statistics, so no per-pixel
-              measurement points at the code.
-            </dd>
-            <dd class="spec-where">engine</dd>
+            <div class="reading-side">
+              <pre translate="no" class="code"><code id="measured-code" data-lang="js"></code></pre>
+              <p class="answer" id="measured-answer" role="status"></p>
+              <p class="actions">
+                <button type="button" class="act" id="measured-reveal">show the code</button>
+                <button type="button" class="act quiet" id="measured-new">new code</button>
+              </p>
+            </div>
           </div>
-          <div class="spec">
-            <dt>Readable shapes</dt>
-            <dd>
-              Digits stay upright and unwarped. Bending them only trips weak OCR, while people squint. A 1 is
-              always a single bar, so it never reads as a 7.
-            </dd>
-            <dd class="spec-where">engine</dd>
-          </div>
-          <div class="spec">
-            <dt>Proof of work</dt>
-            <dd>
-              Each press of Verify or New code first solves four SHA-256 puzzles in a Web Worker. Every miss
-              in the last minute doubles the work.
-            </dd>
-            <dd class="spec-where">client + server</dd>
-          </div>
-          <div class="spec">
-            <dt>Typed, not pasted</dt>
-            <dd>
-              Only trusted keystrokes count, one digit each. Paste, drop, autocorrect and scripted input are
-              rejected, and the typing rhythm gets a sanity check.
-            </dd>
-            <dd class="spec-where">client</dd>
-          </div>
-          <div class="spec">
-            <dt>Answer stays home</dt>
-            <dd>
-              In mock-server mode the code, the rendering and the checks never leave the server. A solved
-              session earns a signed, single-use pass token.
-            </dd>
-            <dd class="spec-where">server</dd>
-          </div>
-        </dl>
-
-        <h3 class="sub" id="limits">Two modes</h3>
-        <div class="modes-wrap">
-          <table class="modes" id="modes-table">
-            <thead>
-              <tr>
-                <th scope="col"><span class="visually-hidden">Property</span></th>
-                <th scope="col" data-col="local">Browser only</th>
-                <th scope="col" data-col="server">Mock server</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <th scope="row">Code lives in</th>
-                <td data-col="local">page memory</td>
-                <td data-col="server">server memory</td>
-              </tr>
-              <tr>
-                <th scope="row">Frames rendered by</th>
-                <td data-col="local">the browser</td>
-                <td data-col="server">the server, streamed at 30 fps</td>
-              </tr>
-              <tr>
-                <th scope="row">Answers and proofs checked by</th>
-                <td data-col="local">the browser</td>
-                <td data-col="server">the server</td>
-              </tr>
-              <tr>
-                <th scope="row">Pass token for your backend</th>
-                <td data-col="local" class="muted">none</td>
-                <td data-col="server">HMAC-signed, single use</td>
-              </tr>
-              <tr>
-                <th scope="row">Works on static hosting</th>
-                <td data-col="local">yes</td>
-                <td data-col="server" class="muted">no, needs Node.js</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p class="fineprint">
-          Browser-only mode suits demos and static sites; any script on the page can read its answer. The mock
-          server has the right shape for production but keeps state in memory with simple limits. Either way,
-          treat Driftcha as a speed bump: in our tests a short motion-analysis script cut the digits out of
-          the stream in seconds, and settings that stopped it also stopped people. Read the security model in
-          the README before relying on it.
-        </p>
-      </section>
-
-      <section id="bots" class="section">
-        <div class="section-head">
-          <h2>Bots welcome</h2>
-          <p>
-            Try to beat it. In mock-server mode the code never reaches your machine, so your solver has to
-            read it from the frames.
+          <p class="fine">
+            probe: block matching between frames, 3 challenges per setting. person: one tester, so read that
+            column as an anecdote.
           </p>
         </div>
-        <ol class="steps">
-          <li>
-            <code>POST /api/session</code> gives you a session, a challenge and its proof-of-work puzzles.
-          </li>
-          <li><code>GET /api/stream?session=…&amp;challenge=…</code> streams the frames.</li>
-          <li>
-            <code>POST /api/verify</code> takes your answer and the proof. A result of <code>next</code> or
-            <code>solved</code> means you read it.
-          </li>
-        </ol>
-        <p class="fineprint">
-          The
-          <a href="https://github.com/LucianoNeryDev/driftcha#mock-server">README</a> documents the requests and the
-          frame format. Stay within the rate limits and don't flood the server: it is one small shared demo.
-          Solved it?
-          <a href="https://github.com/LucianoNeryDev/driftcha/issues/new?template=solver_report.yml"
-            >Send a solver report</a
-          >.
-        </p>
+      </section>
+
+      <section id="work" class="topic">
+        <div class="rail">
+          <h2>every press costs work</h2>
+          <p>
+            <b>verify</b> and <b>new code</b> each need four SHA-256 puzzles solved, in a web worker, before
+            they do anything.
+          </p>
+          <p>a wrong answer adds two bits for a minute. every bit doubles the work.</p>
+        </div>
+        <div class="work">
+          <div class="toolbar">
+            <div class="tabs" id="misses" role="radiogroup" aria-label="Wrong answers in the last minute">
+              <button type="button" role="radio" data-misses="0" aria-checked="true">0 misses</button>
+              <button type="button" role="radio" data-misses="1" aria-checked="false" tabindex="-1">1</button>
+              <button type="button" role="radio" data-misses="2" aria-checked="false" tabindex="-1">2</button>
+              <button type="button" role="radio" data-misses="3" aria-checked="false" tabindex="-1">3</button>
+              <button type="button" role="radio" data-misses="4" aria-checked="false" tabindex="-1">4</button>
+            </div>
+            <button type="button" class="act" id="pow-run">solve</button>
+          </div>
+          <p class="hint">
+            <span id="pow-note"></span> <b class="do">press solve to run it on your machine.</b>
+          </p>
+          <div class="progress" id="pow-progress" style="--v: 0"></div>
+          <div class="scroll">
+            <table class="proof" translate="no">
+              <thead>
+                <tr>
+                  <th scope="col">nonce</th>
+                  <th scope="col">first 32 bits of the hash</th>
+                </tr>
+              </thead>
+              <tbody id="pow-rows"></tbody>
+            </table>
+          </div>
+          <p class="answer" id="pow-result" role="status"></p>
+          <pre
+            translate="no"
+            class="code"
+          ><code data-lang="js">// src/pow/pow.js: count up until enough hashes start with zeros
+for (let i = 0; i &lt; 1024 &amp;&amp; found.length &lt; need; i++, nonce++) {
+  if (<mark>hash(prefix + nonce)[0] >>> shift === 0</mark>) found.push(nonce);
+}</code></pre>
+        </div>
+      </section>
+
+      <section id="bots" class="topic">
+        <div class="rail">
+          <h2>bots welcome</h2>
+          <p>
+            the code never reaches your machine, so your solver has to read it from the frames. the starter
+            script does everything except that.
+          </p>
+          <p>32 streams at once, 4 per address. please don’t flood it: it is one small shared server.</p>
+          <p class="links stacked">
+            <a class="out" href="https://github.com/LucianoNeryDev/driftcha/blob/main/scripts/bot-starter.mjs"
+              >starter script</a
+            >
+            <a class="out" href="https://github.com/LucianoNeryDev/driftcha#endpoints">endpoints</a>
+            <a class="out" href="https://github.com/LucianoNeryDev/driftcha/issues/new?template=solver_report.yml"
+              >send a solver report</a
+            >
+          </p>
+        </div>
+        <div class="work panels" id="trace">
+          <div class="toolbar">
+            <div class="tabs" role="tablist" aria-label="The three requests of a round">
+              <button type="button" role="tab" id="trace-session" aria-selected="true">session</button>
+              <button type="button" role="tab" id="trace-stream" aria-selected="false" tabindex="-1">
+                stream
+              </button>
+              <button type="button" role="tab" id="trace-verify" aria-selected="false" tabindex="-1">
+                verify
+              </button>
+            </div>
+            <button type="button" class="act" id="trace-run">run</button>
+          </div>
+          <p class="hint">
+            one round, as a bot plays it, with 0000 as the answer.
+            <b class="do">press run to send it to this server.</b>
+          </p>
+          <ol class="track" id="track" aria-hidden="true">
+            <li></li>
+            <li></li>
+            <li></li>
+          </ol>
+          <p class="answer" id="trace-result" role="status">
+            it counts as a miss, so your next proof takes four times the work for a minute.
+          </p>
+
+          <div role="tabpanel" aria-labelledby="trace-session">
+            <div class="exchange">
+              <pre translate="no" class="code"><code data-lang="http">POST /api/session
+content-type: application/json
+
+{}</code></pre>
+              <pre translate="no" class="code reply"><code id="reply-session" data-lang="js">{
+  "session": "ba63f0c8…",
+  "stages": ["mono", "color"],
+  "challenge": {
+    "id": "73d2c69ae2c3b5cf",
+    "stage": 0,
+    "length": 4,
+    "field": { "width": 260, "height": 120 },
+    "fps": 30,
+    "pow": { "bits": 16, "count": 4, "verify": "73d2c69a…" }
+  }
+}</code></pre>
+            </div>
+          </div>
+          <div role="tabpanel" aria-labelledby="trace-stream" hidden>
+            <div class="exchange">
+              <pre
+                translate="no"
+                class="code"
+              ><code data-lang="http">GET /api/stream?session=…&amp;challenge=…
+
+<span class="c">frame    u32 length, little-endian
+         u8  format
+         pixels
+format 0 1 bit per pixel, 3,900 bytes
+format 1 rrrgggbb, 31,200 bytes</span></code></pre>
+              <div class="reply">
+                <canvas
+                  id="trace-field"
+                  class="field"
+                  role="img"
+                  aria-label="The frames as the server sent them"
+                ></canvas>
+                <p class="answer" id="reply-stream">no frames yet.</p>
+              </div>
+            </div>
+          </div>
+          <div role="tabpanel" aria-labelledby="trace-verify" hidden>
+            <div class="exchange">
+              <pre translate="no" class="code"><code id="request-verify" data-lang="http">POST /api/verify
+content-type: application/json
+
+{
+  "session": "ba63f0c8…",
+  "challenge": "73d2c69ae2c3b5cf",
+  "answer": "0000",
+  "nonces": [20593, 47162, 91847, 130022]
+}</code></pre>
+              <pre
+                translate="no"
+                class="code reply"
+              ><code id="reply-verify" data-lang="js">// wrong     a new code, and a harder proof
+// next      round 1 read, round 2 follows
+// solved    both read, with a pass token
+// early     sent less than 4 s after the first frame
+// expired   the code timed out
+// rejected  bad proof of work</code></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="use" class="topic">
+        <div class="rail">
+          <h2>use it</h2>
+          <p>one form control on the page, one check on your backend.</p>
+          <p><b>the check is the part that matters.</b> a form that skips it is not protected at all.</p>
+          <p>not on npm yet. install it from GitHub.</p>
+        </div>
+        <div class="work panels">
+          <div class="tabs" role="tablist" aria-label="Integration code">
+            <button type="button" role="tab" id="use-form" aria-selected="true">form</button>
+            <button type="button" role="tab" id="use-script" aria-selected="false" tabindex="-1">
+              script
+            </button>
+            <button type="button" role="tab" id="use-check" aria-selected="false" tabindex="-1">check</button>
+            <button type="button" role="tab" id="use-server" aria-selected="false" tabindex="-1">
+              server
+            </button>
+          </div>
+          <div role="tabpanel" aria-labelledby="use-form">
+            <p class="hint">it submits a signed token and holds the form back until it is solved.</p>
+            <div class="command">
+              <pre
+                translate="no"
+                class="code"
+              ><code id="code-form" data-lang="html">&lt;link rel="stylesheet" href="/lib/driftcha.css" />
+&lt;script src="/lib/driftcha.js" defer>&lt;/script>
+
+&lt;form method="post" action="/sign-up">
+  &lt;input type="email" name="email" required />
+  <mark>&lt;driftcha-widget endpoint="/api" action="sign-up" required>&lt;/driftcha-widget></mark>
+  &lt;button>Create account&lt;/button>
+&lt;/form></code></pre>
+              <button type="button" class="copy" command="--copy" commandfor="code-form">copy</button>
+              <span class="visually-hidden" role="status"></span>
+            </div>
+          </div>
+          <div role="tabpanel" aria-labelledby="use-script" hidden>
+            <p class="hint">the same widget without the custom element.</p>
+            <div class="command">
+              <pre
+                translate="no"
+                class="code"
+              ><code id="code-script" data-lang="js">import { createDriftcha, createServerBackend } from 'driftcha';
+import 'driftcha/style.css';
+
+const captcha = <mark>createDriftcha</mark>('#captcha', {
+  backend: createServerBackend({ endpoint: '/api', action: 'sign-up' }),
+  fieldName: 'driftcha-token',
+  onSuccess: ({ token }) => console.log('passed', token)
+});</code></pre>
+              <button type="button" class="copy" command="--copy" commandfor="code-script">copy</button>
+              <span class="visually-hidden" role="status"></span>
+            </div>
+          </div>
+          <div role="tabpanel" aria-labelledby="use-check" hidden>
+            <p class="hint">from any language, over HTTP. a token works once and lasts two minutes.</p>
+            <div class="command">
+              <pre
+                translate="no"
+                class="code"
+              ><code id="code-check" data-lang="js">const res = await fetch('https://captcha.example.com/api/siteverify', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    token: form['driftcha-token'],
+    secret: process.env.DRIFTCHA_SITEVERIFY_SECRET,
+    action: 'sign-up'
+  })
+});
+const { <mark>success</mark>, error } = await res.json();</code></pre>
+              <button type="button" class="copy" command="--copy" commandfor="code-check">copy</button>
+              <span class="visually-hidden" role="status"></span>
+            </div>
+          </div>
+          <div role="tabpanel" aria-labelledby="use-server" hidden>
+            <p class="hint">middleware for node:http, Connect, Express and Vite.</p>
+            <div class="command">
+              <pre
+                translate="no"
+                class="code"
+              ><code id="code-server" data-lang="js">import express from 'express';
+import { createApi } from 'driftcha/server';
+
+const app = express();
+app.use(<mark>createApi({ secret: process.env.DRIFTCHA_SECRET }).middleware</mark>);</code></pre>
+              <button type="button" class="copy" command="--copy" commandfor="code-server">copy</button>
+              <span class="visually-hidden" role="status"></span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="limits" class="topic">
+        <div class="rail">
+          <h2>two modes</h2>
+          <p>
+            <b>browser only is for demos.</b> any script on the page can read the answer, which lives in page
+            memory.
+          </p>
+          <p>the mock server has the right shape, but keeps its state in one process.</p>
+        </div>
+        <div class="work">
+          <div class="scroll">
+            <table class="facts" id="modes-table">
+              <thead>
+                <tr>
+                  <th scope="col"><span class="visually-hidden">Property</span></th>
+                  <th scope="col" data-col="server">mock server</th>
+                  <th scope="col" data-col="local">browser only</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">the code lives in</th>
+                  <td data-col="server">server memory</td>
+                  <td data-col="local">page memory</td>
+                </tr>
+                <tr>
+                  <th scope="row">frames come from</th>
+                  <td data-col="server">the server, 30 per second</td>
+                  <td data-col="local">the browser</td>
+                </tr>
+                <tr>
+                  <th scope="row">answers are checked by</th>
+                  <td data-col="server">the server</td>
+                  <td data-col="local">the browser</td>
+                </tr>
+                <tr>
+                  <th scope="row">pass token</th>
+                  <td data-col="server">HMAC-signed, single use</td>
+                  <td data-col="local">none</td>
+                </tr>
+                <tr>
+                  <th scope="row">needs</th>
+                  <td data-col="server">Node.js or a Durable Object</td>
+                  <td data-col="local">static hosting</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section id="numbers" class="topic">
+        <div class="rail">
+          <h2>the numbers</h2>
+          <p>server defaults. the limits and lifetimes are options of <b>createApi()</b>.</p>
+        </div>
+        <div class="work">
+          <dl class="numbers">
+            <div>
+              <dt>field</dt>
+              <dd>260 × 120 pixels, 30 fps</dd>
+            </div>
+            <div>
+              <dt>black-and-white round</dt>
+              <dd>1 bit per pixel, about 120 kB/s</dd>
+            </div>
+            <div>
+              <dt>color round</dt>
+              <dd>1 byte per pixel, about 0.9 MB/s</dd>
+            </div>
+            <div>
+              <dt>earliest answer</dt>
+              <dd>4 s after the first frame</dd>
+            </div>
+            <div>
+              <dt>answers</dt>
+              <dd>20 a minute per address</dd>
+            </div>
+            <div>
+              <dt>new sessions</dt>
+              <dd>10 a minute per address</dd>
+            </div>
+            <div>
+              <dt>a code lasts</dt>
+              <dd>5 minutes, for one answer</dd>
+            </div>
+            <div>
+              <dt>a pass token lasts</dt>
+              <dd>2 minutes, for one check</dd>
+            </div>
+            <div>
+              <dt>runtime dependencies</dt>
+              <dd>0</dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      <section id="access" class="topic">
+        <div class="rail">
+          <h2>who it shuts out</h2>
+          <p>
+            a code made of motion can’t be solved without sight, and may be hard with low vision or motion
+            sensitivity.
+          </p>
+        </div>
+        <div class="work">
+          <p class="hint">
+            <b>always offer another way through.</b> Driftcha adds the link. what it leads to is up to you.
+          </p>
+          <pre translate="no" class="code"><code data-lang="js">createDriftcha('#captcha', {
+  <mark>alternative</mark>: { href: '/verify-by-email', label: 'Can’t read it? Get a link by email' }
+});</code></pre>
+          <p class="hint">
+            the noise can be paused, starts paused for people who ask for reduced motion, and the whole widget
+            works from the keyboard.
+          </p>
+        </div>
       </section>
     </main>
 
-    <footer class="site-footer wrap">
-      <span>Driftcha · MIT License</span>
-      <span>Probably the most over-engineered CAPTCHA in the observable universe.</span>
+    <footer class="foot">
+      <p>probably the most over-engineered CAPTCHA in the observable universe.</p>
+      <p class="links">
+        <a href="https://github.com/LucianoNeryDev/driftcha">source</a>
+        <a href="https://github.com/LucianoNeryDev/driftcha/blob/main/CHANGELOG.md">changelog</a>
+        <a href="https://github.com/LucianoNeryDev/driftcha/blob/main/SECURITY.md">security</a>
+      </p>
+      <p>
+        MIT. a fork of <a href="https://github.com/reverie-0606/driftcha">reverie-0606/driftcha</a>, created
+        by kaihong66.
+      </p>
     </footer>
 
     <script type="module" src="./demo/main.js"></script>
