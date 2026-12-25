@@ -47,6 +47,8 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Widget: the enlarged view works inside a shadow root (it used to lose its styles), stays
+  inside the surrounding form, and keeps `--dc-*` properties set on a parent element.
 - Widget: an exception thrown by `onSuccess`, `onFail` or `onStageChange` no longer
   turns a passed or failed round into the "Can't reach the server" screen. It is logged.
 - Widget: the error screen closes the frame stream (it kept downloading behind the

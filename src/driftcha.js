@@ -214,7 +214,7 @@ export class Driftcha {
    */
   zoom() {
     if (this.destroyed || this.zoomed || typeof HTMLDialogElement === 'undefined') return;
-    const focused = this.root.contains(document.activeElement) ? document.activeElement : this.zoomButton;
+    const focused = this.focusedElement() ?? this.zoomButton;
 
     if (!this.dialog) {
       this.dialog = document.createElement('dialog');
@@ -228,7 +228,9 @@ export class Driftcha {
       };
       this.dialog.addEventListener('cancel', exit);
       this.dialog.addEventListener('keydown', e => {
-        if (e.key === 'Escape') exit(e);
+        if (e.key !== 'Escape') return;
+        e.stopPropagation(); // Esc must not also close a modal of the page around us
+        exit(e);
       });
       // A click on the backdrop targets the dialog itself.
       this.dialog.addEventListener('click', e => {
@@ -237,12 +239,15 @@ export class Driftcha {
       this.dialog.addEventListener('close', () => this.unzoom());
     }
 
-    // Keep the page layout stable while the widget is away.
+    // Keep the page layout stable while the widget is away. The dialog opens inside the
+    // placeholder rather than in <body>, so the widget stays in its form and, inside a
+    // shadow root, keeps the stylesheet that was loaded there. Being modal, it shows in
+    // the top layer wherever it sits.
     this.placeholder = document.createElement('div');
     this.placeholder.style.height = `${this.root.offsetHeight}px`;
     this.root.before(this.placeholder);
 
-    document.body.append(this.dialog);
+    this.placeholder.append(this.dialog);
     this.dialog.append(this.root);
     this.root.classList.add('is-zoomed');
     this.dialog.showModal();
@@ -252,14 +257,21 @@ export class Driftcha {
 
   unzoom() {
     if (!this.zoomed) return;
-    const focused = this.root.contains(document.activeElement) ? document.activeElement : this.zoomButton;
-    this.placeholder.replaceWith(this.root);
-    this.placeholder = null;
+    const focused = this.focusedElement() ?? this.zoomButton;
+    const { placeholder } = this;
+    this.placeholder = null; // first: closing the dialog must not come back here
+    placeholder.before(this.root);
     this.root.classList.remove('is-zoomed');
     if (this.dialog.open) this.dialog.close();
-    this.dialog.remove();
+    placeholder.remove();
     this.renderZoomButton();
     focused.focus({ preventScroll: true });
+  }
+
+  /** The focused element inside the widget, also within a shadow root; null if none. */
+  focusedElement() {
+    const active = this.root.getRootNode().activeElement;
+    return active && this.root.contains(active) ? active : null;
   }
 
   // ---------------------------------------------------------------- flow
@@ -439,7 +451,7 @@ export class Driftcha {
     console.warn('Driftcha:', err);
     this.failed = true;
     // Disabling the controls drops the focus to <body>; keep it in the widget.
-    const hadFocus = this.root.contains(this.root.getRootNode().activeElement);
+    const hadFocus = !!this.focusedElement();
     this.setLoading(false);
     this.setDisabled(true);
     this.renderer.stop();
