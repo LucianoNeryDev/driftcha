@@ -10,7 +10,6 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kaihong66/driftcha/actions/workflows/ci.yml"><img src="https://github.com/kaihong66/driftcha/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-5b4ff0.svg" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-5b4ff0.svg" alt="Zero runtime dependencies">
 </p>
@@ -24,8 +23,8 @@
 </p>
 
 <p align="center">
-  <a href="https://kaihong66.github.io/driftcha/"><b>Try the live demo</b></a>
-  (browser-only mode; <a href="#quick-start">run it locally</a> for the mock server)
+  <a href="#quick-start"><b>Run the demo locally</b></a>
+  (two commands; it includes the mock server)
 </p>
 
 Driftcha hides a four-digit code in a field of flickering dots. Pause on any single
@@ -65,7 +64,7 @@ It runs in two modes:
 Requires Node.js 20.19+ (the widget itself has no runtime dependencies).
 
 ```bash
-git clone https://github.com/kaihong66/driftcha.git
+git clone https://github.com/LucianoNeryDev/driftcha.git
 cd driftcha
 npm install
 npm run dev
@@ -81,7 +80,8 @@ To try the production build with the standalone mock server:
 npm run serve
 ```
 
-This builds `dist/` and serves it together with the API on http://localhost:8787.
+This builds `dist/` and serves it together with the API on http://localhost:8787. It
+listens on all network interfaces; set `HOST=127.0.0.1` to keep it to your machine.
 
 ## Using the widget
 
@@ -109,10 +109,16 @@ This builds `dist/` and serves it together with the API on http://localhost:8787
 Leave out `backend` to run everything in the browser (`createLocalBackend()`).
 TypeScript declarations are included.
 
+In server mode the widget closes the frame stream three seconds after it is scrolled out
+of view or its tab is hidden, and opens it again when it is seen (`suspendAfter` on
+`createServerBackend`, in ms). The code stays the same; the animation starts afresh. If
+the server has dropped the session in the meantime (15 minutes idle by default), the next
+button press starts a new one and says the code expired.
+
 Driftcha isn't published on npm yet. To use it with a bundler, install it from GitHub:
 
 ```bash
-npm install github:kaihong66/driftcha
+npm install github:LucianoNeryDev/driftcha
 ```
 
 ```js
@@ -144,6 +150,7 @@ or the shrink button closes it, and anything already typed is kept.
 | `onSuccess`               | `({ challengeId, token }) => void` |                        | All rounds passed. `token` is the server's pass token (`null` in browser-only mode).                              |
 | `onFail`                  | `({ stage, reason }) => void`      |                        | `reason` is `'wrong'` or `'typing'`.                                                                              |
 | `onStageChange`           | `({ index, stage }) => void`       |                        | A round started.                                                                                                  |
+|                           |                                    |                        | An exception thrown by a callback is logged to the console and does not affect the widget.                        |
 | `stages`, `length`, `pow` |                                    |                        | Shorthand for the default local backend's settings.                                                               |
 
 ### Stage parameters
@@ -234,7 +241,7 @@ POST /api/siteverify { token } ─────────► signature, expiry,
 
 | Method & path          | Body                                     | Response                                                           |
 | ---------------------- | ---------------------------------------- | ------------------------------------------------------------------ |
-| `GET /api/health`      |                                          | `{ ok: true }`                                                     |
+| `GET /api/health`      |                                          | `{ ok: true, mode: 'mock' }`                                       |
 | `POST /api/session`    | `{ replace? }`                           | `{ session, stages, challenge }`                                   |
 | `GET /api/stream`      | query: `session`, `challenge`            | Binary frame stream (see [`src/core/codec.js`](src/core/codec.js)) |
 | `POST /api/verify`     | `{ session, challenge, answer, nonces }` | `{ result, challenge?, pow?, token? }`                             |
@@ -244,7 +251,13 @@ POST /api/siteverify { token } ─────────► signature, expiry,
 `result` is one of `wrong`, `next`, `solved`, `reloaded`, `expired`, `rejected`
 (bad proof of work) or `early` (answer sent before the minimum solve time; it was not
 checked and the challenge stays live). A challenge object never contains the code.
-Over a rate limit, `session`, `verify` and `reload` answer HTTP 429 with `Retry-After`.
+A request that names a challenge other than the session's live one gets `expired`
+together with the live challenge; a new code is only issued once the old one has timed
+out. Over a rate limit, `session`, `verify`, `reload` and `stream` answer HTTP 429 with
+`Retry-After`.
+
+The middleware reads the JSON body itself (at most 8 kB). Mounted after a body parser
+such as `express.json()`, it uses the `req.body` that parser left.
 
 ### What the server enforces
 
@@ -256,35 +269,40 @@ Over a rate limit, `session`, `verify` and `reload` answer HTTP 429 with `Retry-
   and single-use. Each wrong answer in the last minute adds two bits of difficulty and
   each reload one (up to +8), counted per client IP so a fresh session doesn't reset
   them. Each bit doubles the work: at the default 16 bits a proof takes about 0.15 s in
-  Node.js, two wrong answers make it about 1 s, four about 18 s (phones are slower).
+  Node.js, two wrong answers (+4 bits, 16 times the work) make it about 2.5 s, four
+  (+8 bits) about 40 s (phones are slower).
 - Speed bumps, which slow bots down rather than stop them:
   - **Minimum solve time.** An answer sent less than 4 s after the challenge's first
     streamed frame (or before any frame) is refused unread. People take about 8 s. A
     bot can simply wait, but it can't go faster than that.
-  - **Rate limits per client IP.** 20 verify / reload requests and 10 new sessions per
-    minute, on top of the open-session cap.
+  - **Rate limits per client IP.** 20 verify / reload requests, 10 new sessions and 60
+    stream opens per minute, on top of the open-session cap. IPv6 clients are counted
+    per /64, because one subscriber usually has that whole range to rotate through.
 - Pass tokens are HMAC-signed, expire after two minutes, and verify only once.
 - Limits: open sessions per IP, total sessions, concurrent streams, request body size,
   and challenge / session lifetimes.
 
 ### `createApi(options)`
 
-| Option             | Default          | Description                                                                                             |
-| ------------------ | ---------------- | ------------------------------------------------------------------------------------------------------- |
-| `stages`           | `DEFAULT_STAGES` | Rounds to play.                                                                                         |
-| `length`           | `4`              | Digits per code.                                                                                        |
-| `pow`              | `POW`            | `bits`, `count`, `bitsPerWrong`, `bitsPerReload`, `maxPenaltyBits`, `penaltyWindow`.                    |
-| `fps`              | `30`             | Stream frame rate.                                                                                      |
-| `secret`           | random           | HMAC key for pass tokens. Set it if tokens must survive restarts.                                       |
-| `challengeTtl`     | 5 min            | Challenge lifetime.                                                                                     |
-| `sessionTtl`       | 15 min           | Idle session lifetime.                                                                                  |
-| `tokenTtl`         | 2 min            | Pass token lifetime.                                                                                    |
-| `maxSessions`      | `1000`           | Total open sessions.                                                                                    |
-| `maxSessionsPerIp` | `30`             | Open sessions per client IP.                                                                            |
-| `maxStreams`       | `64`             | Concurrent frame streams.                                                                               |
-| `minSolveTime`     | 4 s              | Earliest answer after the first streamed frame. `0` disables.                                           |
-| `rateLimit`        | see description  | Per IP per `window` (1 min): `attempts` (20 verify + reload), `sessions` (10). `Infinity` disables one. |
-| `clientIp`         | socket address   | `req => string`. Behind a reverse proxy, read its client-address header, or everyone shares one IP.     |
+| Option             | Default          | Description                                                                                                                          |
+| ------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `stages`           | `DEFAULT_STAGES` | Rounds to play.                                                                                                                      |
+| `length`           | `4`              | Digits per code.                                                                                                                     |
+| `pow`              | `POW`            | `bits`, `count`, `bitsPerWrong`, `bitsPerReload`, `maxPenaltyBits`, `penaltyWindow`.                                                 |
+| `fps`              | `30`             | Stream frame rate.                                                                                                                   |
+| `secret`           | random           | HMAC key for pass tokens. Set it if tokens must survive restarts.                                                                    |
+| `challengeTtl`     | 5 min            | Challenge lifetime.                                                                                                                  |
+| `sessionTtl`       | 15 min           | Idle session lifetime.                                                                                                               |
+| `tokenTtl`         | 2 min            | Pass token lifetime.                                                                                                                 |
+| `maxSessions`      | `1000`           | Total open sessions.                                                                                                                 |
+| `maxSessionsPerIp` | `30`             | Open sessions per client IP.                                                                                                         |
+| `maxStreams`       | `64`             | Concurrent frame streams.                                                                                                            |
+| `minSolveTime`     | 4 s              | Earliest answer after the first streamed frame. `0` disables.                                                                        |
+| `rateLimit`        | see description  | Per IP per `window` (1 min): `attempts` (20 verify + reload), `sessions` (10), `streams` (60 stream opens). `Infinity` disables one. |
+| `clientIp`         | socket address   | `req => string`. Behind a reverse proxy, read its client-address header, or everyone shares one IP. IPv6 is counted per /64.         |
+
+`createApi()` throws a `RangeError` for settings that cannot work (no stages, `fps` or
+`pow.bits` out of range, and so on) instead of failing later inside a request.
 
 The server draws digits from built-in vector stroke skeletons
 ([`src/core/vector-glyphs.js`](src/core/vector-glyphs.js)) because Node.js has no canvas
@@ -407,6 +425,7 @@ driftcha/
 ├── server/
 │   ├── api.js              Mock server: sessions, frame streaming, checks, tokens
 │   ├── api.d.ts            Its TypeScript declarations
+│   ├── static.js           Static file handler for the standalone server
 │   └── index.js            Standalone server (API + built demo)
 ├── src/
 │   ├── index.js            Public API
@@ -451,7 +470,7 @@ driftcha/
 | `npm run typecheck`     | Checks the TypeScript declarations against `test-d/`.                                                |
 | `npm run build`         | Builds the demo site into `dist/`.                                                                   |
 | `npm run preview`       | Serves the built `dist/` (with the mock API).                                                        |
-| `npm run serve`         | Builds, then runs the standalone mock server on port 8787 (`PORT` to change).                        |
+| `npm run serve`         | Builds, then runs the standalone mock server on port 8787 (`PORT` and `HOST` to change).             |
 | `npm start`             | Runs the standalone mock server without rebuilding.                                                  |
 | `npm run demo:gif`      | Renders `docs/demo.gif` (`-- --code 1234 --stage color --seconds 3 --scale 2`).                      |
 | `npm run glyph-samples` | Writes clean digit images plus an answer key for OCR/VLM testing (`-- --distortion 0.5 --count 20`). |
@@ -465,6 +484,7 @@ reporting vulnerabilities. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 **GitHub Pages:** the included workflow (`.github/workflows/pages.yml`) builds and
 publishes the demo on every push to `main`. Pages is static hosting, so the demo there
 runs in browser-only mode. Enable it once under _Settings → Pages → Source: GitHub Actions_.
+This repository has no published demo.
 
 **Branding:** [`demo/logo.svg`](demo/logo.svg) is the full logo and
 [`demo/favicon.svg`](demo/favicon.svg) a simplified 3×3 mark for 16–32 px.
@@ -477,4 +497,6 @@ filters are missing, the color grade falls back to a CSS filter on the canvas el
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). This repository is a fork of
+[reverie-0606/driftcha](https://github.com/reverie-0606/driftcha), where Driftcha was
+created by kaihong66; the copyright notice in `LICENSE` is unchanged.

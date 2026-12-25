@@ -15,6 +15,18 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ### Security
 
+- Mock server: a verify or reload request naming a challenge other than the live one
+  used to get a brand new code, which made it a reload without the proof of work or the
+  penalty. It now gets `expired` with the challenge that is still live; a new code is
+  issued only after the old one has timed out.
+- Mock server: IPv6 clients are counted per /64 for rate limits, session caps and
+  proof-of-work penalties (`clientKey()`), and IPv4-mapped addresses count as IPv4. One
+  IPv6 subscriber could previously rotate through its range for a fresh budget each time.
+- Mock server: frame stream opens are rate limited (`rateLimit.streams`, default 60 per
+  minute). Each open builds a new noise scene, about 10 ms of CPU, and was unlimited.
+- Mock server: pass tokens are parsed strictly. A token with extra `.parts` or trailing
+  characters is refused, and a non-string `token` is `invalid-token` instead of HTTP 500.
+- Mock server: responses carry `X-Content-Type-Options: nosniff`.
 - Mock server speed bumps. They slow bots down rather than stop them:
   - Minimum solve time (`minSolveTime`, default 4 s): an answer sent sooner after the
     challenge's first streamed frame, or before any frame, is refused unread with the
@@ -32,6 +44,55 @@ project uses [Semantic Versioning](https://semver.org/).
   (`noise`, `jitter`, short dot lives) also make the digits unreadable for people, so
   the README now describes Driftcha as a speed bump rather than a defense. See
   "Measured: how easily can the digits be cut out?" in the README.
+
+### Fixed
+
+- Widget: an exception thrown by `onSuccess`, `onFail` or `onStageChange` no longer
+  turns a passed or failed round into the "Can't reach the server" screen. It is logged.
+- Widget: the error screen closes the frame stream (it kept downloading behind the
+  screen until the code timed out) and keeps keyboard focus on its Try again button. An
+  answer that arrives while the screen is up, or after `destroy()`, no longer opens a
+  stream nobody sees.
+- Widget (server mode): the frame stream is closed three seconds after the widget is
+  scrolled out of view or its tab is hidden, and reopened when it is seen again
+  (`suspendAfter`). It used to keep downloading up to 0.9 MB/s for the code's lifetime.
+- Widget (server mode): a session the server has dropped (15 minutes idle, or a restart)
+  is replaced on the next button press and reported as an expired code, instead of the
+  "Can't reach the server" screen. Overlapping `restart()` calls no longer leave an
+  extra session on the server, and `destroy()` gives up requests still under way.
+- Proof of work: `destroy()` stops a search in progress. The shared Web Worker runs one
+  search at a time, so an abandoned one (minutes at high difficulty) used to hold up the
+  next widget's. `solvePow()` takes an `AbortSignal` as its fifth argument.
+- Typing check: people using a browser that rounds event times (Firefox with
+  `privacy.resistFingerprinting`, Tor Browser) were refused as "didn't look typed" when
+  their key presses rounded to equal gaps. The evenness checks are skipped when every
+  key time sits on such a grid.
+- Click check: a press held longer than 1.5 s was refused; the limit is now 10 s.
+- Accessibility: the code field is described by the status line, the enlarge button no
+  longer reports a pressed state on top of its changing label, and the digit slots show
+  focus when the widget is inside a shadow root.
+- Mock server: requests no longer hang when a body parser such as `express.json()` is
+  mounted before the middleware; the parsed `req.body` is used.
+- Mock server: the frame stream no longer stops at once when something mounted earlier
+  has read the request to its end.
+- Mock server: an oversized body gets its HTTP 413 answer instead of a reset connection.
+- Mock server: `createApi()` refuses settings that cannot work (no stages, `fps: 0`,
+  `pow.bits: 0`, …) with a `RangeError`, instead of answering HTTP 500 later or
+  rendering as fast as the timer allows.
+- Mock server: an exception while rendering a frame (for example from an `onFrame`
+  hook) ends that stream instead of the process.
+- Standalone server: a file that disappears between the size check and the read no
+  longer ends the process; static responses carry `X-Content-Type-Options: nosniff` and
+  a content type for more file kinds; a port that is already taken gives a one-line
+  error. `HOST` picks the interface to listen on.
+
+### Changed
+
+- Package metadata and README links point at this repository (`LucianoNeryDev/driftcha`); the
+  original author credit and the license notice are unchanged. The README no longer
+  links a hosted demo or a CI badge, because this fork publishes neither.
+- README: corrected the proof-of-work times after wrong answers (about 2.5 s after two
+  and 40 s after four, measured; it said 1 s and 18 s).
 
 ### Added
 
