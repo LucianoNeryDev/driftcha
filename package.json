@@ -11,14 +11,14 @@
     "bot-detection"
   ],
   "license": "MIT",
-  "author": "kaihong66 (https://github.com/kaihong66)",
-  "homepage": "https://kaihong66.github.io/driftcha/",
+  "author": "kaihong66 (https://github.com/reverie-0606/driftcha)",
+  "homepage": "https://github.com/LucianoNeryDev/driftcha#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/kaihong66/driftcha.git"
+    "url": "git+https://github.com/LucianoNeryDev/driftcha.git"
   },
   "bugs": {
-    "url": "https://github.com/kaihong66/driftcha/issues"
+    "url": "https://github.com/LucianoNeryDev/driftcha/issues"
   },
   "type": "module",
   "main": "./src/index.js",

@@ -86,6 +86,17 @@ project uses [Semantic Versioning](https://semver.org/).
   a content type for more file kinds; a port that is already taken gives a one-line
   error. `HOST` picks the interface to listen on.
 
+### Changed
+
+- Package metadata and README links point at this repository (`LucianoNeryDev/driftcha`); the
+  original author credit and the license notice are unchanged. The README no longer
+  links a hosted demo or a CI badge, because this fork publishes neither.
+- The GitHub Pages workflow runs only when started by hand, so it does not fail on
+  every push in a repository without Pages.
+- CI tests on Node.js 20.19, 22 and 24 with a read-only token.
+- README: corrected the proof-of-work times after wrong answers (about 2.5 s after two
+  and 40 s after four, measured; it said 1 s and 18 s).
+
 ### Added
 
 - `noise` and `jitter` stage parameters (default 0): one-frame random dots and

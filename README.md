@@ -10,7 +10,6 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kaihong66/driftcha/actions/workflows/ci.yml"><img src="https://github.com/kaihong66/driftcha/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-5b4ff0.svg" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-5b4ff0.svg" alt="Zero runtime dependencies">
 </p>
@@ -24,8 +23,8 @@
 </p>
 
 <p align="center">
-  <a href="https://kaihong66.github.io/driftcha/"><b>Try the live demo</b></a>
-  (browser-only mode; <a href="#quick-start">run it locally</a> for the mock server)
+  <a href="#quick-start"><b>Run the demo locally</b></a>
+  (two commands; it includes the mock server)
 </p>
 
 Driftcha hides a four-digit code in a field of flickering dots. Pause on any single
@@ -65,7 +64,7 @@ It runs in two modes:
 Requires Node.js 20.19+ (the widget itself has no runtime dependencies).
 
 ```bash
-git clone https://github.com/kaihong66/driftcha.git
+git clone https://github.com/LucianoNeryDev/driftcha.git
 cd driftcha
 npm install
 npm run dev
@@ -119,7 +118,7 @@ button press starts a new one and says the code expired.
 Driftcha isn't published on npm yet. To use it with a bundler, install it from GitHub:
 
 ```bash
-npm install github:kaihong66/driftcha
+npm install github:LucianoNeryDev/driftcha
 ```
 
 ```js
@@ -270,7 +269,8 @@ such as `express.json()`, it uses the `req.body` that parser left.
   and single-use. Each wrong answer in the last minute adds two bits of difficulty and
   each reload one (up to +8), counted per client IP so a fresh session doesn't reset
   them. Each bit doubles the work: at the default 16 bits a proof takes about 0.15 s in
-  Node.js, two wrong answers make it about 1 s, four about 18 s (phones are slower).
+  Node.js, two wrong answers (+4 bits, 16 times the work) make it about 2.5 s, four
+  (+8 bits) about 40 s (phones are slower).
 - Speed bumps, which slow bots down rather than stop them:
   - **Minimum solve time.** An answer sent less than 4 s after the challenge's first
     streamed frame (or before any frame) is refused unread. People take about 8 s. A
@@ -481,9 +481,11 @@ often you read the code correctly with each.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines and [SECURITY.md](SECURITY.md) for
 reporting vulnerabilities. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
-**GitHub Pages:** the included workflow (`.github/workflows/pages.yml`) builds and
-publishes the demo on every push to `main`. Pages is static hosting, so the demo there
-runs in browser-only mode. Enable it once under _Settings → Pages → Source: GitHub Actions_.
+**GitHub Pages:** the included workflow (`.github/workflows/pages.yml`) builds the demo
+and publishes it when you start it by hand (_Actions → Deploy demo → Run workflow_),
+after enabling Pages once under _Settings → Pages → Source: GitHub Actions_. Pages is
+static hosting, so the demo there runs in browser-only mode. This repository has no
+published demo.
 
 **Branding:** [`demo/logo.svg`](demo/logo.svg) is the full logo and
 [`demo/favicon.svg`](demo/favicon.svg) a simplified 3×3 mark for 16–32 px.
@@ -496,4 +498,6 @@ filters are missing, the color grade falls back to a CSS filter on the canvas el
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). This repository is a fork of
+[reverie-0606/driftcha](https://github.com/reverie-0606/driftcha), where Driftcha was
+created by kaihong66; the copyright notice in `LICENSE` is unchanged.
