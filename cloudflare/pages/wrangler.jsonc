@@ -1,0 +1,17 @@
+// The demo site (https://driftcha.pages.dev): the built page plus functions/api/.
+// Previews talk to the staging backend.
+{
+  "name": "driftcha",
+  "pages_build_output_dir": "../../dist",
+  "compatibility_date": "2026-12-01",
+  "durable_objects": {
+    "bindings": [{ "name": "DEMO", "class_name": "DriftchaDemo", "script_name": "driftcha-api" }]
+  },
+  "env": {
+    "preview": {
+      "durable_objects": {
+        "bindings": [{ "name": "DEMO", "class_name": "DriftchaDemo", "script_name": "driftcha-api-staging" }]
+      }
+    }
+  }
+}

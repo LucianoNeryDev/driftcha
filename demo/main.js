@@ -103,12 +103,3 @@ for (const option of options) {
 }
 language.addEventListener('change', () => mount(currentMode, serverAvailable));
 mount(serverAvailable ? 'server' : 'local', serverAvailable);
-
-// On GitHub Pages (<user>.github.io/<repo>/), link back to the repository.
-const source = document.getElementById('source-link');
-const owner = location.hostname.match(/^([\w-]+)\.github\.io$/i)?.[1];
-const repo = location.pathname.split('/').filter(Boolean)[0];
-if (owner && repo) {
-  source.href = `https://github.com/${owner}/${repo}`;
-  source.hidden = false;
-}

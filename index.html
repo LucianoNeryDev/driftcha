@@ -22,7 +22,8 @@
       <nav class="site-nav">
         <a href="#how">How it works</a>
         <a href="#limits">Modes</a>
-        <a id="source-link" href="#" hidden>GitHub</a>
+        <a href="#bots">For bots</a>
+        <a href="https://github.com/LucianoNeryDev/driftcha">GitHub</a>
       </nav>
     </header>
 
@@ -210,6 +211,35 @@
           treat Driftcha as a speed bump: in our tests a short motion-analysis script cut the digits out of
           the stream in seconds, and settings that stopped it also stopped people. Read the security model in
           the README before relying on it.
+        </p>
+      </section>
+
+      <section id="bots" class="section">
+        <div class="section-head">
+          <h2>Bots welcome</h2>
+          <p>
+            Try to beat it. In mock-server mode the code never reaches your machine, so your solver has to
+            read it from the frames.
+          </p>
+        </div>
+        <ol class="steps">
+          <li>
+            <code>POST /api/session</code> gives you a session, a challenge and its proof-of-work puzzles.
+          </li>
+          <li><code>GET /api/stream?session=…&amp;challenge=…</code> streams the frames.</li>
+          <li>
+            <code>POST /api/verify</code> takes your answer and the proof. A result of <code>next</code> or
+            <code>solved</code> means you read it.
+          </li>
+        </ol>
+        <p class="fineprint">
+          The
+          <a href="https://github.com/LucianoNeryDev/driftcha#mock-server">README</a> documents the requests and the
+          frame format. Stay within the rate limits and don't flood the server: it is one small shared demo.
+          Solved it?
+          <a href="https://github.com/LucianoNeryDev/driftcha/issues/new?template=solver_report.yml"
+            >Send a solver report</a
+          >.
         </p>
       </section>
     </main>

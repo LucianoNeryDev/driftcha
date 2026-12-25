@@ -342,6 +342,28 @@ h1 .accent {
   font-size: 16px;
 }
 
+/* The three requests a solver makes. */
+.steps {
+  display: grid;
+  gap: 10px;
+  max-width: 76ch;
+  margin: 0 0 24px;
+  padding-left: 20px;
+}
+
+.steps code {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--code-bg);
+  font:
+    13px/1.5 ui-monospace,
+    'SF Mono',
+    'Cascadia Mono',
+    Consolas,
+    monospace;
+  overflow-wrap: anywhere;
+}
+
 /* Figures: one scene drawn three ways. */
 
 .figures {

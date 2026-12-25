@@ -6,6 +6,13 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Live demo
+
+- <https://driftcha.pages.dev> runs the demo with the mock server behind it
+  (`cloudflare/`: a Pages site and a Durable Object).
+- `scripts/bot-starter.mjs`: a solver skeleton that does the whole protocol.
+- The demo page has a section for bot builders and a permanent link to the repository.
+
 ### Changed
 
 - Digits are no longer distorted by default (`distortion: 0`): upright, no shear or
