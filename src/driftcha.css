@@ -154,17 +154,46 @@ driftcha-widget[hidden] {
 
 .dc-step {
   display: flex;
+  position: relative;
   align-items: center;
   gap: 6px;
+  margin: 0;
   padding: 3px 10px 3px 3px;
+  overflow: hidden;
   border: 1px solid var(--dc-border);
   border-radius: 999px;
+  background: none;
   color: var(--dc-muted);
-  font-size: 12px;
-  font-weight: 550;
+  font: 550 12px/1.45 var(--dc-font);
+  cursor: pointer;
   transition:
     color 0.2s,
     border-color 0.2s;
+}
+
+.dc-step:disabled {
+  cursor: default;
+}
+
+.dc-step:hover:not(:disabled) {
+  border-color: var(--dc-border-strong);
+  color: var(--dc-text);
+}
+
+.dc-step:focus-visible {
+  outline: 2px solid var(--dc-accent);
+  outline-offset: 2px;
+}
+
+.dc-step[aria-busy='true'] {
+  border-color: var(--dc-border-strong);
+  color: var(--dc-text);
+  cursor: progress;
+}
+
+.dc-step.is-fail {
+  border-color: var(--dc-bad);
+  color: var(--dc-bad);
 }
 
 .dc-step-num {
@@ -449,6 +478,7 @@ driftcha-widget[hidden] {
 .dc-slot {
   display: grid;
   flex: 1 0 44px;
+  min-width: 44px; /* Firefox leaves flex-basis out of the row's width: the buttons would cover the slots */
   place-items: center;
   height: var(--dc-control-h);
   border: 1px solid var(--dc-border-strong);

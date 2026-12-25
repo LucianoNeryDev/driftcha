@@ -10,10 +10,13 @@ import { validateChallenge } from '../validate.js';
  *
  *   start(): Promise<Challenge>              new session at the first stage
  *   powParams(action): { prefix, bits, count } | null
- *   act('verify', { answer, nonces }) | act('reload', { nonces }): Promise<Outcome>
+ *   act('verify', { answer, nonces }) | act('reload', { nonces, stage? }): Promise<Outcome>
+ *       `stage` moves to another round that is not passed yet
  *   dispose()
  *
- *   Challenge: { id, stageIndex, stages: [{ id, label, description, color }], length, source }
+ *   Challenge: { id, stageIndex, stages: [{ id, label, description, color }], length, source,
+ *                passed?: number[] }
+ *   `passed` lists the rounds already read. Without it, rounds are played in order only.
  *   Outcome:   { result: 'wrong' | 'next' | 'solved' | 'reloaded' | 'expired' | 'rejected' | 'early',
  *                challenge?: Challenge, token?: string | null, expiresIn?: number | null }
  *
@@ -55,6 +58,8 @@ export function createLocalBackend({ stages = DEFAULT_STAGES, length = 4, pow = 
 
   let scene = null;
   let stageIndex = 0;
+  let passed = new Set(); // rounds read in this session
+  const parked = new Map(); // stage -> code of a round left for another one
   let code = '';
   let challengeId = '';
   let pending = null; // proof-of-work parameters handed out for the next action
@@ -69,12 +74,20 @@ export function createLocalBackend({ stages = DEFAULT_STAGES, length = 4, pow = 
 
   function issue(index) {
     stageIndex = index;
-    code = secureCode(length);
+    code = parked.get(index) ?? secureCode(length);
+    parked.delete(index);
     challengeId = secureHex(8);
     pending = null;
     scene ??= new Scene(FIELD.width, FIELD.height, canvasGlyphs);
     scene.reset(stages[index], code, performance.now() / 1000);
-    return { id: challengeId, stageIndex: index, stages: stageInfo, length, source: new LocalSource(scene) };
+    return {
+      id: challengeId,
+      stageIndex: index,
+      stages: stageInfo,
+      passed: [...passed],
+      length,
+      source: new LocalSource(scene)
+    };
   }
 
   return {
@@ -82,6 +95,8 @@ export function createLocalBackend({ stages = DEFAULT_STAGES, length = 4, pow = 
 
     async start() {
       penalties = [];
+      passed = new Set();
+      parked.clear();
       return issue(0);
     },
 
@@ -92,21 +107,26 @@ export function createLocalBackend({ stages = DEFAULT_STAGES, length = 4, pow = 
       return { prefix: pending.prefix, bits: b, count: powConfig.count };
     },
 
-    async act(action, { answer, nonces }) {
+    async act(action, { answer, nonces, stage = stageIndex }) {
       const proof = pending;
       pending = null;
       if (!proof || proof.action !== action || !checkPow(proof.prefix, proof.bits, powConfig.count, nonces)) {
         return { result: 'rejected' };
       }
       if (action === 'reload') {
-        penalties.push({ at: performance.now(), bits: powConfig.bitsPerReload });
-        return { result: 'reloaded', challenge: issue(stageIndex) };
+        if (!stages[stage] || passed.has(stage)) throw new RangeError('Driftcha: no such round to play');
+        // Like the server: changing rounds keeps this one's code and costs no penalty.
+        if (stage === stageIndex) penalties.push({ at: performance.now(), bits: powConfig.bitsPerReload });
+        else parked.set(stageIndex, code);
+        return { result: 'reloaded', challenge: issue(stage) };
       }
       if (answer !== code) {
         penalties.push({ at: performance.now(), bits: powConfig.bitsPerWrong });
         return { result: 'wrong', challenge: issue(stageIndex) };
       }
-      if (stageIndex < stages.length - 1) return { result: 'next', challenge: issue(stageIndex + 1) };
+      passed.add(stageIndex);
+      const next = stages.findIndex((_, i) => !passed.has(i));
+      if (next >= 0) return { result: 'next', challenge: issue(next) };
       code = '';
       challengeId = '';
       return { result: 'solved', token: null };

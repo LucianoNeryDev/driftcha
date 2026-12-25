@@ -16,15 +16,18 @@ digits, is left to write. It needs Node.js 20.19 or newer and no install:
 By hand, against https://driftcha.pages.dev:
 
 1. `POST /api/session` with `{}`. Returns `session`, `stages` and `challenge` (`id`,
-   `stage`, `length`, `field`, `fps`, `pow`).
+   `stage`, `passed`, `length`, `field`, `fps`, `pow`).
 2. `GET /api/stream?session=…&challenge=…`. Binary frames: u32 little-endian payload
    length, u8 format, pixels. Format 0 is 1 bit per pixel, least significant bit first,
    1 = white. Format 1 is one RGB332 byte per pixel. The field is 260 × 120.
 3. Proof of work: find `pow.count` different whole numbers n for which
    SHA-256(`pow.verify` + n) starts with `pow.bits` zero bits.
 4. `POST /api/verify` with `{ session, challenge, answer, nonces }`. `result` is `wrong`,
-   `next` (round 1 read), `solved` (both read), `early`, `expired` or `rejected`.
-5. `DELETE /api/session?session=…` when you stop.
+   `next` (one round read), `solved` (both read), `early`, `expired` or `rejected`.
+5. Optional: `POST /api/reload` with `{ session, challenge, nonces, stage }` gets a new code,
+   or moves to round `stage` (0 or 1) if given; the round left behind keeps
+   its code. Its proof of work uses `pow.reload`.
+6. `DELETE /api/session?session=…` when you stop.
 
 ## Limits
 
