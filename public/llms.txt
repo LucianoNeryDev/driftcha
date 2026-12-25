@@ -1,0 +1,41 @@
+# Driftcha
+
+> An experimental, open-source CAPTCHA. Every single frame is noise; a four-digit code
+> exists only in the motion between frames. This site runs it with a real server, and
+> automated solvers are welcome. It is a speed bump, not a defense: a short
+> motion-analysis script reads the default settings.
+
+## Try to solve it
+
+The starter script does the whole protocol. Only `readCode()`, which turns frames into
+digits, is left to write. It needs Node.js 20.19 or newer and no install:
+
+    git clone https://github.com/LucianoNeryDev/driftcha && cd driftcha
+    node scripts/bot-starter.mjs
+
+By hand, against https://driftcha.pages.dev:
+
+1. `POST /api/session` with `{}`. Returns `session`, `stages` and `challenge` (`id`,
+   `stage`, `length`, `field`, `fps`, `pow`).
+2. `GET /api/stream?session=…&challenge=…`. Binary frames: u32 little-endian payload
+   length, u8 format, pixels. Format 0 is 1 bit per pixel, least significant bit first,
+   1 = white. Format 1 is one RGB332 byte per pixel. The field is 260 × 120.
+3. Proof of work: find `pow.count` different whole numbers n for which
+   SHA-256(`pow.verify` + n) starts with `pow.bits` zero bits.
+4. `POST /api/verify` with `{ session, challenge, answer, nonces }`. `result` is `wrong`,
+   `next` (round 1 read), `solved` (both read), `early`, `expired` or `rejected`.
+5. `DELETE /api/session?session=…` when you stop.
+
+## Limits
+
+- Answers sent less than 4 seconds after the first frame are refused unread.
+- Per address and minute: 20 answers or reloads, 10 new sessions, 60 stream opens.
+- 4 streams at once per address, 32 in total. It is one small shared server: no load tests.
+- Every wrong answer in the last minute adds 2 bits to the proof of work.
+
+## More
+
+- [README](https://github.com/LucianoNeryDev/driftcha#readme): the widget, the server, the security model
+- [Endpoints](https://github.com/LucianoNeryDev/driftcha#endpoints)
+- [Send a solver report](https://github.com/LucianoNeryDev/driftcha/issues/new?template=solver_report.yml)
+- [Security policy](https://github.com/LucianoNeryDev/driftcha/blob/main/SECURITY.md)

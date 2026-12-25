@@ -68,7 +68,8 @@ the code is generated and checked on the server and never reaches your browser.
 
 People: solve it there. Bots: welcome too. [`scripts/bot-starter.mjs`](scripts/bot-starter.mjs)
 opens a session, decodes the frames, does the proof of work and sends an answer; all you
-write is `readCode()`.
+write is `readCode()`. [`llms.txt`](https://driftcha.pages.dev/llms.txt) describes the
+protocol in one page.
 
 ```bash
 git clone https://github.com/LucianoNeryDev/driftcha && cd driftcha
@@ -626,7 +627,8 @@ some people with low vision or motion sensitivity. Always offer an
 driftcha/
 ├── index.html              Demo page
 ├── lab/                    Tuning lab: live settings + your own accuracy (dev server, /lab/)
-├── demo/                   Demo script and styles, logo.svg, favicon.svg
+├── demo/                   Demo scripts and styles, logo.svg, favicon.svg
+├── public/                 Served as is: llms.txt, share card, the demo's font
 ├── docs/                   README GIF, social preview image and its HTML source
 ├── cloudflare/             The live demo: Pages site, Worker and Durable Object
 ├── examples/form/          A sign-up form with its backend (`npm run example`)
@@ -721,6 +723,7 @@ filters are missing, the color grade falls back to a CSS filter on the canvas el
 
 ## License
 
-[MIT](LICENSE). This repository is a fork of
+[MIT](LICENSE); the demo page's typeface, Martian Mono, is under the
+[SIL Open Font License](public/fonts/OFL.txt). This repository is a fork of
 [reverie-0606/driftcha](https://github.com/reverie-0606/driftcha), where Driftcha was
 created by kaihong66; the copyright notice in `LICENSE` is unchanged.
