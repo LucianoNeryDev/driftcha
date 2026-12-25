@@ -21,6 +21,14 @@ body:
         - Browser only
     validations:
       required: true
+  - type: input
+    id: receipt
+    attributes:
+      label: Receipt code or pass message (optional)
+      description: From the live demo API response on `solved` (e.g. `DRIFT-XXXX-XXXX`).
+      placeholder: DRIFT-XXXX-XXXX
+    validations:
+      required: false
   - type: textarea
     id: details
     attributes:

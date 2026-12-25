@@ -28,6 +28,8 @@ import { fail, validateChallenge } from '../src/validate.js';
  *             challenge?, pow?, token?, expiresIn? }
  *   POST /api/siteverify { token, secret?, action?, hostname? }
  *        -> { success, challengeId?, issuedAt?, action?, hostname?, error? }
+ *   GET  /api/receipt/:code  (or /api/receipt?code=)
+ *        -> { valid, receipt?, message?, issuedAt?, solveMs?, stages?, wrong?, reloads?, action?, hostname?, error? }
  *
  * Session, verify, reload and stream requests are rate limited per client (HTTP 429
  * with Retry-After), and an answer sent less than `minSolveTime` after the
@@ -51,9 +53,10 @@ const DEFAULTS = {
   // Answers sent sooner than this (ms) after the challenge's first streamed frame are
   // refused unread. People take about 8 s; it mainly slows bots down. 0 turns it off.
   minSolveTime: 4000,
-  // Sliding-window limits per client: verify + reload requests, new sessions, and
-  // frame stream opens (each one builds a fresh noise scene, about 10 ms of CPU).
-  rateLimit: { window: 60_000, attempts: 20, sessions: 10, streams: 60 },
+  // Sliding-window limits per client: verify + reload requests, new sessions,
+  // frame stream opens (each one builds a fresh noise scene, about 10 ms of CPU),
+  // and receipt lookups.
+  rateLimit: { window: 60_000, attempts: 20, sessions: 10, streams: 60, receipts: 60 },
   // Who the limits and PoW penalties apply to. Behind a reverse proxy, read the
   // proxy's client-address header here, or every visitor shares one IP.
   clientIp: req => req.socket?.remoteAddress ?? 'unknown',
@@ -62,6 +65,11 @@ const DEFAULTS = {
   siteverifySecret: undefined,
   // Remembers which pass tokens were spent; see memoryTokenStore().
   tokenStore: undefined,
+  // Optional store for shareable, non-consuming pass receipts (for bots/agents).
+  // See memoryReceiptStore(). Unset: solved responses omit `receipt` and `message`.
+  receiptStore: undefined,
+  // Optional origin/base URL included in receipt messages (e.g. 'https://driftcha.pages.dev').
+  receiptBaseUrl: undefined,
   // Other origins whose pages may use the widget endpoints: '*', an origin, a list of
   // origins, or origin => boolean. Unset: same origin only (no CORS headers).
   cors: undefined,
@@ -77,6 +85,15 @@ const BODY_LIMIT = 8192; // bytes of JSON a request may carry
 const BODY_DRAIN = 1 << 20; // bytes of an oversized body read and dropped before hanging up
 const TOKEN_LIMIT = 1024; // characters; real tokens are about 250
 const ACTION = /^[\w.:/-]{1,64}$/; // what a session's `action` may look like
+const RECEIPT_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'; // 32 unambiguous chars
+const RECEIPT_CODE = /^DRIFT-[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/;
+
+function generateReceiptCode() {
+  const bytes = randomBytes(8);
+  let out = '';
+  for (let i = 0; i < 8; i++) out += RECEIPT_ALPHABET[bytes[i] & 31];
+  return `DRIFT-${out.slice(0, 4)}-${out.slice(4)}`;
+}
 
 /**
  * The key limits and penalties are counted under. IPv4 addresses (also when written
@@ -129,6 +146,28 @@ export function memoryTokenStore() {
       if (used.has(id)) return false;
       used.set(id, expiresAt);
       return true;
+    }
+  };
+}
+
+/**
+ * In-memory `receiptStore`: keeps up to `max` recent pass receipts so agents can share
+ * a short verifiable code without spending the single-use form token. For deployments
+ * that should survive restarts, back this with persistent storage (e.g. SQLite).
+ */
+export function memoryReceiptStore({ max = 10_000 } = {}) {
+  const records = new Map(); // code -> record (insertion order = oldest first)
+  return {
+    save(record) {
+      if (records.has(record.code)) records.delete(record.code);
+      records.set(record.code, record);
+      while (records.size > max) {
+        const oldest = records.keys().next().value;
+        records.delete(oldest);
+      }
+    },
+    get(code) {
+      return records.get(code) ?? null;
     }
   };
 }
@@ -190,15 +229,22 @@ function validate(cfg) {
   if (cfg.minSolveTime >= cfg.challengeTtl) fail('minSolveTime must be shorter than challengeTtl');
   if (typeof cfg.clientIp !== 'function') fail('clientIp must be a function');
   // An empty string is most likely an environment variable that did not arrive.
-  const { siteverifySecret, tokenStore } = cfg;
+  const { siteverifySecret, tokenStore, receiptStore, receiptBaseUrl } = cfg;
   if (siteverifySecret !== undefined && (typeof siteverifySecret !== 'string' || !siteverifySecret))
     fail('siteverifySecret must be a non-empty string');
   if (tokenStore !== undefined && typeof tokenStore?.claim !== 'function')
     fail('tokenStore must have a claim() method');
+  if (
+    receiptStore !== undefined &&
+    (typeof receiptStore?.save !== 'function' || typeof receiptStore?.get !== 'function')
+  )
+    fail('receiptStore must have save() and get() methods');
+  if (receiptBaseUrl !== undefined && (typeof receiptBaseUrl !== 'string' || !receiptBaseUrl.trim()))
+    fail('receiptBaseUrl must be a non-empty string');
 
   const { rateLimit } = cfg;
   if (!(Number.isFinite(rateLimit.window) && rateLimit.window > 0)) fail('rateLimit.window must be positive');
-  for (const name of ['attempts', 'sessions', 'streams']) {
+  for (const name of ['attempts', 'sessions', 'streams', 'receipts']) {
     if (!(rateLimit[name] >= 1)) fail(`rateLimit.${name} must be >= 1 (Infinity disables it)`);
   }
 }
@@ -301,6 +347,7 @@ export function createApi(options = {}) {
   validate(cfg);
   const allowsOrigin = originCheck(cfg.cors);
   const tokenStore = cfg.tokenStore ?? memoryTokenStore();
+  const receiptBaseUrl = cfg.receiptBaseUrl ? cfg.receiptBaseUrl.trim().replace(/\/+$/, '') : '';
   const clientOf = req => clientKey(cfg.clientIp(req));
   const secret = cfg.secret ? Buffer.from(String(cfg.secret)) : randomBytes(32);
   const stageInfo = cfg.stages.map(({ id, label, description, color }) => ({
@@ -321,7 +368,11 @@ export function createApi(options = {}) {
   function client(ip) {
     let c = clients.get(ip);
     // `open` counts frame streams running now; the lists are recent events.
-    if (!c) clients.set(ip, (c = { attempts: [], sessions: [], streams: [], penalties: [], open: 0 }));
+    if (!c)
+      clients.set(
+        ip,
+        (c = { attempts: [], sessions: [], streams: [], receipts: [], penalties: [], open: 0 })
+      );
     return c;
   }
 
@@ -475,6 +526,7 @@ export function createApi(options = {}) {
     // The visitor left before the answer: nobody would ever use or close this session.
     if (res.destroyed) return;
 
+    const now = Date.now();
     const session = {
       id: secureHex(16),
       ip,
@@ -484,7 +536,11 @@ export function createApi(options = {}) {
       passed: new Set(), // rounds read so far; all of them make a pass
       parked: new Map(), // stage -> { code, expires } of a round left for another one
       challenge: null,
-      touched: Date.now()
+      touched: now,
+      createdAt: now,
+      firstFrameAt: 0,
+      wrong: 0,
+      reloads: 0
     };
     sessions.set(session.id, session);
     res.once('close', () => {
@@ -541,8 +597,10 @@ export function createApi(options = {}) {
     if (action === 'reload') {
       // Changing rounds keeps this one's code for later. It can't be used to fish for an
       // easier code, so unlike a new code it doesn't raise the difficulty.
-      if (stage === session.stage) penalize(session.ip, cfg.pow.bitsPerReload);
-      else session.parked.set(session.stage, { code: ch.code, expires: ch.expires });
+      if (stage === session.stage) {
+        session.reloads++;
+        penalize(session.ip, cfg.pow.bitsPerReload);
+      } else session.parked.set(session.stage, { code: ch.code, expires: ch.expires });
       return send(res, 200, {
         result: 'reloaded',
         challenge: publicChallenge(newChallenge(session, stage))
@@ -556,6 +614,7 @@ export function createApi(options = {}) {
     }
 
     if (String(body.answer ?? '') !== ch.code) {
+      session.wrong++;
       penalize(session.ip, cfg.pow.bitsPerWrong);
       return send(res, 200, {
         result: 'wrong',
@@ -584,7 +643,65 @@ export function createApi(options = {}) {
       iat: now,
       exp: now + cfg.tokenTtl
     });
-    send(res, 200, { result: 'solved', token, expiresIn: cfg.tokenTtl });
+    const reply = { result: 'solved', token, expiresIn: cfg.tokenTtl };
+    if (cfg.receiptStore) {
+      const record = await issueReceipt(session, now);
+      reply.receipt = record.code;
+      reply.message = record.message;
+    }
+    send(res, 200, reply);
+  }
+
+  async function issueReceipt(session, now) {
+    let code = generateReceiptCode();
+    for (let i = 0; i < 4; i++) {
+      if (!(await cfg.receiptStore.get(code))) break;
+      code = generateReceiptCode();
+    }
+    const total = cfg.stages.length;
+    const solveMs = Math.max(0, now - (session.firstFrameAt || session.createdAt));
+    const secs = (solveMs / 1000).toFixed(1);
+    const who = session.action ? ` for "${session.action}"` : '';
+    const reloadLabel = `${session.reloads} ${session.reloads === 1 ? 'reload' : 'reloads'}`;
+    const verifyUrl = `${receiptBaseUrl}/api/receipt/${code}`;
+    const message = `Passed Driftcha${who} (${total}/${total} rounds in ${secs}s, ${session.wrong} wrong, ${reloadLabel}). Code: ${code} — verify: ${verifyUrl}`;
+    const record = {
+      code,
+      message,
+      issuedAt: new Date(now).toISOString(),
+      solveMs,
+      stages: total,
+      wrong: session.wrong,
+      reloads: session.reloads,
+      action: session.action,
+      hostname: session.hostname
+    };
+    await cfg.receiptStore.save(record);
+    return record;
+  }
+
+  async function lookupReceipt(req, res, rawCode) {
+    const wait = hit(client(clientOf(req)).receipts, cfg.rateLimit.receipts);
+    if (wait) return tooMany(res, wait);
+    if (!cfg.receiptStore) return send(res, 404, { valid: false, error: 'receipts-disabled' });
+    const code = String(rawCode ?? '')
+      .trim()
+      .toUpperCase();
+    if (!RECEIPT_CODE.test(code)) return send(res, 400, { valid: false, error: 'invalid-code' });
+    const record = await cfg.receiptStore.get(code);
+    if (!record) return send(res, 404, { valid: false, error: 'not-found' });
+    send(res, 200, {
+      valid: true,
+      receipt: record.code,
+      message: record.message,
+      issuedAt: record.issuedAt,
+      solveMs: record.solveMs,
+      stages: record.stages,
+      wrong: record.wrong,
+      reloads: record.reloads,
+      action: record.action ?? null,
+      hostname: record.hostname ?? null
+    });
   }
 
   async function siteVerify(req, res) {
@@ -655,6 +772,7 @@ export function createApi(options = {}) {
       if (blocked) return; // slow client: keep time moving, drop frames
       scene.render(t);
       ch.shownAt ||= now;
+      session.firstFrameAt ||= now;
       const flushed = res.write(encodeFrame(scene.pixels, stage.color));
       cfg.onFrame?.({ challenge: ch.id, index: sent++, owner: scene.owner });
       if (!flushed) {
@@ -699,6 +817,7 @@ export function createApi(options = {}) {
         c.attempts.at(-1) ?? 0,
         c.sessions.at(-1) ?? 0,
         c.streams.at(-1) ?? 0,
+        c.receipts.at(-1) ?? 0,
         c.penalties.at(-1)?.at ?? 0
       );
       if (now - last >= idle) clients.delete(ip);
@@ -712,10 +831,21 @@ export function createApi(options = {}) {
     } catch {
       return next ? next() : send(res, 400, { error: 'bad request' });
     }
-    const match = /\/api\/([a-z]+)$/.exec(url.pathname);
-    if (!match) return next ? next() : send(res, 404, { error: 'not found' });
-
-    const route = match[1];
+    let route;
+    let routeArg = null;
+    const receiptPath = /\/api\/receipt\/([^/]+)$/.exec(url.pathname);
+    if (receiptPath) {
+      route = 'receipt';
+      try {
+        routeArg = decodeURIComponent(receiptPath[1]);
+      } catch {
+        return send(res, 400, { valid: false, error: 'invalid-code' });
+      }
+    } else {
+      const match = /\/api\/([a-z]+)$/.exec(url.pathname);
+      if (!match) return next ? next() : send(res, 404, { error: 'not found' });
+      route = match[1];
+    }
     try {
       // siteverify is for backends; pages on other origins have no business there.
       if (allowsOrigin && route !== 'siteverify') {
@@ -737,6 +867,9 @@ export function createApi(options = {}) {
       }
       if (req.method === 'GET' && route === 'health') return send(res, 200, { ok: true, mode: 'mock' });
       if (req.method === 'GET' && route === 'stream') return stream(req, res, url);
+      if (req.method === 'GET' && route === 'receipt') {
+        return await lookupReceipt(req, res, routeArg ?? url.searchParams.get('code'));
+      }
       if (req.method === 'DELETE' && route === 'session') return closeSession(res, url);
       if (req.method !== 'POST') return send(res, 405, { error: 'method not allowed' });
       switch (route) {
@@ -748,6 +881,8 @@ export function createApi(options = {}) {
           return await act('reload', req, res);
         case 'siteverify':
           return await siteVerify(req, res);
+        case 'receipt':
+          return send(res, 405, { error: 'method not allowed' });
         default:
           return send(res, 404, { error: 'not found' });
       }

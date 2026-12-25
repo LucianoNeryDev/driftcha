@@ -393,15 +393,16 @@ token.
 
 ### Endpoints
 
-| Method & path          | Body                                     | Response                                                           |
-| ---------------------- | ---------------------------------------- | ------------------------------------------------------------------ |
-| `GET /api/health`      |                                          | `{ ok: true, mode: 'mock' }`                                       |
-| `POST /api/session`    | `{ replace?, action? }`                  | `{ session, stages, challenge }`                                   |
-| `DELETE /api/session`  | query: `session`                         | HTTP 204. Frees the session's slot; `destroy()` sends it.          |
-| `GET /api/stream`      | query: `session`, `challenge`            | Binary frame stream (see [`src/core/codec.js`](src/core/codec.js)) |
-| `POST /api/verify`     | `{ session, challenge, answer, nonces }` | `{ result, challenge?, pow?, token?, expiresIn? }`                 |
-| `POST /api/reload`     | `{ session, challenge, nonces, stage? }` | `{ result, challenge?, pow? }`                                     |
-| `POST /api/siteverify` | `{ token, secret?, action?, hostname? }` | `{ success, challengeId?, issuedAt?, action?, hostname?, error? }` |
+| Method & path            | Body                                     | Response                                                                                                    |
+| ------------------------ | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `GET /api/health`        |                                          | `{ ok: true, mode: 'mock' }`                                                                                |
+| `POST /api/session`      | `{ replace?, action? }`                  | `{ session, stages, challenge }`                                                                            |
+| `DELETE /api/session`    | query: `session`                         | HTTP 204. Frees the session's slot; `destroy()` sends it.                                                   |
+| `GET /api/stream`        | query: `session`, `challenge`            | Binary frame stream (see [`src/core/codec.js`](src/core/codec.js))                                          |
+| `POST /api/verify`       | `{ session, challenge, answer, nonces }` | `{ result, challenge?, pow?, token?, expiresIn?, receipt?, message? }`                                      |
+| `POST /api/reload`       | `{ session, challenge, nonces, stage? }` | `{ result, challenge?, pow? }`                                                                              |
+| `POST /api/siteverify`   | `{ token, secret?, action?, hostname? }` | `{ success, challengeId?, issuedAt?, action?, hostname?, error? }`                                          |
+| `GET /api/receipt/:code` | `?code=` also accepted                   | `{ valid, receipt?, message?, issuedAt?, solveMs?, stages?, wrong?, reloads?, action?, hostname?, error? }` |
 
 `result` is one of `wrong`, `next`, `solved`, `reloaded`, `expired`, `rejected`
 (bad proof of work) or `early` (answer sent before the minimum solve time; it was not
@@ -443,26 +444,28 @@ such as `express.json()`, it uses the `req.body` that parser left.
 
 ### `createApi(options)`
 
-| Option             | Default          | Description                                                                                                                          |
-| ------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `stages`           | `DEFAULT_STAGES` | Rounds to play.                                                                                                                      |
-| `length`           | `4`              | Digits per code.                                                                                                                     |
-| `pow`              | `POW`            | `bits`, `count`, `bitsPerWrong`, `bitsPerReload`, `maxPenaltyBits`, `penaltyWindow`.                                                 |
-| `fps`              | `30`             | Stream frame rate.                                                                                                                   |
-| `secret`           | random           | HMAC key for pass tokens. Set it if tokens must survive restarts.                                                                    |
-| `challengeTtl`     | 5 min            | Challenge lifetime.                                                                                                                  |
-| `sessionTtl`       | 15 min           | Idle session lifetime.                                                                                                               |
-| `tokenTtl`         | 2 min            | Pass token lifetime.                                                                                                                 |
-| `maxSessions`      | `1000`           | Total open sessions.                                                                                                                 |
-| `maxSessionsPerIp` | `30`             | Open sessions per client IP.                                                                                                         |
-| `maxStreams`       | `64`             | Concurrent frame streams.                                                                                                            |
-| `minSolveTime`     | 4 s              | Earliest answer after the first streamed frame. `0` disables.                                                                        |
-| `rateLimit`        | see description  | Per IP per `window` (1 min): `attempts` (20 verify + reload), `sessions` (10), `streams` (60 stream opens). `Infinity` disables one. |
-| `maxStreamsPerIp`  | `16`             | Concurrent frame streams per client IP, so that one address can't take them all.                                                     |
-| `siteverifySecret` | none             | `siteverify` answers only callers that send this as `secret`.                                                                        |
-| `cors`             | off              | Other origins whose pages may use the widget: `'*'`, an origin, a list, or `origin => boolean`. Never applies to `siteverify`.       |
-| `tokenStore`       | memory           | Remembers spent tokens. See [Several processes](#several-processes).                                                                 |
-| `clientIp`         | socket address   | `req => string`. Behind a reverse proxy, read its client-address header, or everyone shares one IP. IPv6 is counted per /64.         |
+| Option             | Default          | Description                                                                                                                                                   |
+| ------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `stages`           | `DEFAULT_STAGES` | Rounds to play.                                                                                                                                               |
+| `length`           | `4`              | Digits per code.                                                                                                                                              |
+| `pow`              | `POW`            | `bits`, `count`, `bitsPerWrong`, `bitsPerReload`, `maxPenaltyBits`, `penaltyWindow`.                                                                          |
+| `fps`              | `30`             | Stream frame rate.                                                                                                                                            |
+| `secret`           | random           | HMAC key for pass tokens. Set it if tokens must survive restarts.                                                                                             |
+| `challengeTtl`     | 5 min            | Challenge lifetime.                                                                                                                                           |
+| `sessionTtl`       | 15 min           | Idle session lifetime.                                                                                                                                        |
+| `tokenTtl`         | 2 min            | Pass token lifetime.                                                                                                                                          |
+| `maxSessions`      | `1000`           | Total open sessions.                                                                                                                                          |
+| `maxSessionsPerIp` | `30`             | Open sessions per client IP.                                                                                                                                  |
+| `maxStreams`       | `64`             | Concurrent frame streams.                                                                                                                                     |
+| `minSolveTime`     | 4 s              | Earliest answer after the first streamed frame. `0` disables.                                                                                                 |
+| `rateLimit`        | see description  | Per IP per `window` (1 min): `attempts` (20 verify + reload), `sessions` (10), `streams` (60 stream opens), `receipts` (60 lookups). `Infinity` disables one. |
+| `maxStreamsPerIp`  | `16`             | Concurrent frame streams per client IP, so that one address can't take them all.                                                                              |
+| `siteverifySecret` | none             | `siteverify` answers only callers that send this as `secret`.                                                                                                 |
+| `cors`             | off              | Other origins whose pages may use the widget: `'*'`, an origin, a list, or `origin => boolean`. Never applies to `siteverify`.                                |
+| `tokenStore`       | memory           | Remembers spent tokens. See [Several processes](#several-processes).                                                                                          |
+| `receiptStore`     | off              | Stores shareable, non-consuming pass receipts for bots/agents (`memoryReceiptStore()` or custom). Returned on `solved` only via API.                          |
+| `receiptBaseUrl`   | none             | Base URL prepended to `/api/receipt/:code` in receipt messages.                                                                                               |
+| `clientIp`         | socket address   | `req => string`. Behind a reverse proxy, read its client-address header, or everyone shares one IP. IPv6 is counted per /64.                                  |
 
 `createApi()` throws a `RangeError` for settings that cannot work (no stages, `fps` or
 `pow.bits` out of range, and so on) instead of failing later inside a request.

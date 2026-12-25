@@ -11,12 +11,14 @@
   "limits": { "cpu_ms": 300000 },
   "durable_objects": { "bindings": [{ "name": "DEMO", "class_name": "DriftchaDemo" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DriftchaDemo"] }],
+  "vars": { "RECEIPT_BASE_URL": "https://driftcha.pages.dev" },
   "env": {
     "staging": {
       "name": "driftcha-api-staging",
       "workers_dev": false,
       "preview_urls": false,
-      "durable_objects": { "bindings": [{ "name": "DEMO", "class_name": "DriftchaDemo" }] }
+      "durable_objects": { "bindings": [{ "name": "DEMO", "class_name": "DriftchaDemo" }] },
+      "vars": { "RECEIPT_BASE_URL": "https://staging.driftcha.pages.dev" }
     }
   }
 }
