@@ -3,6 +3,7 @@ import { Scene } from '../core/scene.js';
 import { canvasGlyphs } from '../core/canvas-glyphs.js';
 import { secureCode, secureHex } from '../core/random.js';
 import { checkPow } from '../pow/pow.js';
+import { validateChallenge } from '../validate.js';
 
 /*
  * Backend contract (shared with createServerBackend):
@@ -47,8 +48,8 @@ class LocalSource {
  * lives in page memory. Use `createServerBackend` to keep it on a server.
  */
 export function createLocalBackend({ stages = DEFAULT_STAGES, length = 4, pow = {} } = {}) {
-  if (!stages.length) throw new Error('Driftcha: at least one stage is required');
   const powConfig = { ...POW, ...pow };
+  validateChallenge({ stages, length, pow: powConfig });
   const stageInfo = stages.map(({ id, label, description, color }) => ({ id, label, description, color }));
 
   let scene = null;

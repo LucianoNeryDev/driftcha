@@ -6,6 +6,7 @@ import { vectorGlyphs } from '../src/core/vector-glyphs.js';
 import { secureCode, secureHex } from '../src/core/random.js';
 import { encodeFrame } from '../src/core/codec.js';
 import { checkPow } from '../src/pow/pow.js';
+import { fail, validateChallenge } from '../src/validate.js';
 
 /**
  * Driftcha mock server: a zero-dependency reference implementation of the
@@ -96,14 +97,10 @@ export function clientKey(address) {
 
 /** Throws on settings that would otherwise only fail later, inside a request. */
 function validate(cfg) {
-  const fail = message => {
-    throw new RangeError(`Driftcha: ${message}`);
-  };
   const positive = name => {
     if (!(Number.isFinite(cfg[name]) && cfg[name] > 0)) fail(`${name} must be a positive number`);
   };
-  if (!Array.isArray(cfg.stages) || !cfg.stages.length) fail('at least one stage is required');
-  if (!Number.isInteger(cfg.length) || cfg.length < 1 || cfg.length > 12) fail('length must be 1-12');
+  validateChallenge(cfg);
   if (!(Number.isFinite(cfg.fps) && cfg.fps >= 1 && cfg.fps <= 60)) fail('fps must be 1-60');
   for (const name of [
     'challengeTtl',
@@ -118,31 +115,11 @@ function validate(cfg) {
   if (cfg.minSolveTime >= cfg.challengeTtl) fail('minSolveTime must be shorter than challengeTtl');
   if (typeof cfg.clientIp !== 'function') fail('clientIp must be a function');
 
-  const { pow, rateLimit } = cfg;
-  if (!Number.isInteger(pow.bits) || pow.bits < 1 || pow.bits > 31) fail('pow.bits must be 1-31');
-  if (!Number.isInteger(pow.count) || pow.count < 1) fail('pow.count must be >= 1');
-  for (const name of ['bitsPerWrong', 'bitsPerReload', 'maxPenaltyBits', 'penaltyWindow']) {
-    if (!(Number.isFinite(pow[name]) && pow[name] >= 0)) fail(`pow.${name} must be >= 0`);
-  }
+  const { rateLimit } = cfg;
   if (!(Number.isFinite(rateLimit.window) && rateLimit.window > 0)) fail('rateLimit.window must be positive');
   for (const name of ['attempts', 'sessions', 'streams']) {
     if (!(rateLimit[name] >= 1)) fail(`rateLimit.${name} must be >= 1 (Infinity disables it)`);
   }
-  cfg.stages.forEach((stage, i) => {
-    if (!(stage?.plates >= 1 && stage.plates <= 256)) fail(`stages[${i}].plates must be 1-256`);
-    if (!((stage.decoys ?? 0) >= 0 && (stage.decoys ?? 0) + cfg.length <= 255))
-      fail(`stages[${i}].decoys is out of range`);
-    for (const name of ['life', 'speed']) {
-      const range = stage[name];
-      if (!(
-        Array.isArray(range) &&
-        range.length === 2 &&
-        range.every(Number.isFinite) &&
-        range[0] <= range[1]
-      ))
-        fail(`stages[${i}].${name} must be a [min, max] range`);
-    }
-  });
 }
 
 function httpError(status, message) {

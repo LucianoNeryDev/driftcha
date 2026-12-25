@@ -81,6 +81,8 @@ project uses [Semantic Versioning](https://semver.org/).
   rendering as fast as the timer allows.
 - Mock server: an exception while rendering a frame (for example from an `onFrame`
   hook) ends that stream instead of the process.
+- Browser-only mode: unusable settings (`length: 0`, `pow.bits: 0`, a bad stage, …) are
+  refused with the same `RangeError` as on the server, instead of failing mid-challenge.
 - Standalone server: a file that disappears between the size check and the read no
   longer ends the process; static responses carry `X-Content-Type-Options: nosniff` and
   a content type for more file kinds; a port that is already taken gives a one-line

@@ -173,7 +173,10 @@ export interface LocalBackendOptions {
   pow?: Partial<PowConfig>;
 }
 
-/** Everything runs in the page. The answer lives in page memory. */
+/**
+ * Everything runs in the page. The answer lives in page memory. Throws a `RangeError`
+ * for settings that cannot work (no stages, `length` outside 1-12, `pow.bits` out of range, …).
+ */
 export function createLocalBackend(options?: LocalBackendOptions): Backend;
 
 export interface ServerBackendOptions {
