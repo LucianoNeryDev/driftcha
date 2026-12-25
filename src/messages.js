@@ -10,6 +10,9 @@ export const DEFAULT_MESSAGES = Object.freeze({
   inputLabel: 'The digits you see',
   zoomIn: 'Enlarge',
   zoomOut: 'Exit enlarged view',
+  pause: 'Pause',
+  play: 'Play',
+  paused: 'Paused. The digits only show while the noise moves: press Play to see them.',
 
   verify: 'Verify',
   reload: 'New code',
@@ -39,9 +42,19 @@ export const DEFAULT_MESSAGES = Object.freeze({
   doneTitle: 'Verified',
   doneBody: 'All {count} stages passed.',
   restart: 'Run again',
+  expiredTitle: 'Verification expired',
+  expiredBody: 'It only lasts a short time. Please verify again.',
+  required: 'Complete this check first.',
+  alternative: 'Can’t read it? Verify another way',
   errorTitle: 'Can’t reach the server',
   errorBody: 'The verification server didn’t respond.',
-  retry: 'Try again'
+  tooMany: 'Too many attempts. Try again in {seconds} s.',
+  tryLater: 'Too many attempts. Try again later.',
+  retry: 'Try again',
+
+  // Translations of the stages' own `label` and `description`, by stage id:
+  // { mono: { label: '…', description: '…' } }. Without one, the stage's text is used.
+  stages: Object.freeze({})
 });
 
 /** Replaces `{key}` placeholders with values from `vars`; unknown keys are left as-is. */

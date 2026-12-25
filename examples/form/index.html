@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Driftcha example form</title>
+    <meta name="color-scheme" content="light dark" />
+    <link rel="stylesheet" href="/driftcha/driftcha.css" />
+    <script type="module" src="/driftcha/element.js"></script>
+    <style>
+      body {
+        max-width: 640px;
+        margin: 0 auto;
+        padding: 32px 16px;
+        font:
+          16px/1.5 system-ui,
+          sans-serif;
+      }
+      form {
+        display: grid;
+        gap: 20px;
+      }
+      label {
+        display: grid;
+        gap: 6px;
+        font-weight: 600;
+      }
+      label input {
+        padding: 10px 12px;
+        border: 1px solid #8a8a99;
+        border-radius: 8px;
+        font: inherit;
+        font-weight: 400;
+      }
+      .submit {
+        justify-self: start;
+        padding: 12px 20px;
+        border: 0;
+        border-radius: 8px;
+        background: #5b4ff0;
+        color: #fff;
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .submit:hover {
+        background: #4b3fe2;
+      }
+      label input:focus-visible,
+      .submit:focus-visible {
+        outline: 2px solid #8b80ff;
+        outline-offset: 2px;
+      }
+      .notice {
+        padding: 12px 14px;
+        border: 1px solid;
+        border-radius: 8px;
+      }
+      .notice[data-tone='error'] {
+        color: light-dark(#b42323, #ff7676);
+      }
+      .notice[data-tone='ok'] {
+        color: light-dark(#11772f, #3ad17e);
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Sign up</h1>
+    <!-- notice -->
+    <form method="post" action="/sign-up">
+      <label>
+        Email
+        <input type="email" name="email" value="" autocomplete="email" required />
+      </label>
+      <driftcha-widget endpoint="/api" action="sign-up" alternative-href="/help" required></driftcha-widget>
+      <button class="submit">Create account</button>
+    </form>
+  </body>
+</html>

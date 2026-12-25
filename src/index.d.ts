@@ -75,6 +75,10 @@ export interface DriftchaMessages {
   inputLabel: string;
   zoomIn: string;
   zoomOut: string;
+  pause: string;
+  play: string;
+  /** Shown instead of the prompt while the noise is paused. */
+  paused: string;
   verify: string;
   reload: string;
   busy: string;
@@ -105,9 +109,22 @@ export interface DriftchaMessages {
   /** Placeholder: `{count}`. */
   doneBody: string;
   restart: string;
+  /** The pass token ran out before the form was sent. */
+  expiredTitle: string;
+  expiredBody: string;
+  /** Validation message of a `required` `<driftcha-widget>`. */
+  required: string;
+  /** Default label of the `alternative` option's link. */
+  alternative: string;
   errorTitle: string;
   errorBody: string;
+  /** Rate limited. Placeholder: `{seconds}`. */
+  tooMany: string;
+  /** Rate limited, without a known waiting time. */
+  tryLater: string;
   retry: string;
+  /** Translated stage `label` and `description` by stage id; the stage's own by default. */
+  stages: Readonly<Record<string, Partial<Pick<StageInfo, 'label' | 'description'>>>>;
 }
 
 /** Supplies raw noise frames (0xAABBGGRR pixels) to the renderer. */
@@ -148,6 +165,8 @@ export interface Outcome {
   challenge?: Challenge | null;
   /** Pass token, only with `result: 'solved'` in server mode. */
   token?: string | null;
+  /** How long the token is valid, in ms. */
+  expiresIn?: number | null;
 }
 
 export interface PowParams {
@@ -173,12 +192,21 @@ export interface LocalBackendOptions {
   pow?: Partial<PowConfig>;
 }
 
-/** Everything runs in the page. The answer lives in page memory. */
+/**
+ * Everything runs in the page. The answer lives in page memory. Throws a `RangeError`
+ * for settings that cannot work (no stages, `length` outside 1-12, `pow.bits` out of range, …).
+ */
 export function createLocalBackend(options?: LocalBackendOptions): Backend;
 
 export interface ServerBackendOptions {
   /** API base URL. Default `'/api'`. */
   endpoint?: string;
+  /**
+   * What the check is for (`'login'`, `'comment'`, …): 1-64 letters, digits or `_.:/-`.
+   * It is signed into the pass token, so your backend can refuse a token made for
+   * something else.
+   */
+  action?: string;
   /**
    * How long (ms) the frame stream stays open once the widget is scrolled out of view
    * or its tab is hidden. It reopens when the widget is seen again. Default 3000.
@@ -206,6 +234,15 @@ export interface StageChangeInfo {
   stage: StageInfo;
 }
 
+/** Another way through, for people who can't read the noise. You provide it. */
+export interface Alternative {
+  /** Where the link goes. Without it, the control is a button. */
+  href?: string;
+  /** Default: `messages.alternative`. */
+  label?: string;
+  onSelect?: (event: MouseEvent) => void;
+}
+
 export interface DriftchaOptions {
   /** Default: `createLocalBackend({ stages, length, pow })`. */
   backend?: Backend;
@@ -218,10 +255,27 @@ export interface DriftchaOptions {
   messages?: Partial<DriftchaMessages>;
   /** Force a color scheme; follows the system by default. */
   theme?: 'light' | 'dark';
+  /** Language of `messages`; becomes the widget's `lang` attribute. */
+  lang?: string;
   /** Focus the code field on mount. Default `false`. */
   autofocus?: boolean;
+  /**
+   * Start with the noise moving. Default: yes, unless the system asks for reduced
+   * motion; then the widget starts paused, with a Play button.
+   */
+  autoplay?: boolean;
+  /**
+   * Adds a hidden form field with this name that carries the pass token while it is
+   * valid. Empty in browser-only mode, which has no token.
+   */
+  fieldName?: string;
+  /** Offer "Run again" on the success screen. Default `true`. */
+  restartable?: boolean;
+  alternative?: Alternative;
   /** An exception thrown by a callback is logged to the console and otherwise ignored. */
   onSuccess?: (result: SuccessResult) => void;
+  /** The pass token ran out before it was used. `token` is `null` again. */
+  onExpire?: (info: { challengeId: string }) => void;
   onFail?: (info: FailInfo) => void;
   onStageChange?: (info: StageChangeInfo) => void;
 }
@@ -239,8 +293,16 @@ export class Driftcha {
   readonly token: string | null;
   /** Whether the enlarged view is open. */
   readonly zoomed: boolean;
-  /** Starts over from the first round with a fresh session. */
-  restart(): void;
+  /** Whether the noise is frozen. */
+  readonly paused: boolean;
+  /**
+   * Starts over from the first round with a fresh session. Focuses the code field
+   * unless `focus` is `false`.
+   */
+  restart(options?: { focus?: boolean }): void;
+  /** Freezes the noise; the digits can't be read until `play()`. */
+  pause(): void;
+  play(): void;
   /** Opens the enlarged view. */
   zoom(): void;
   /** Closes the enlarged view. */

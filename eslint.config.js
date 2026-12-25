@@ -19,7 +19,7 @@ export default [
     }
   },
   {
-    files: ['server/**', 'scripts/**', 'test/**', 'redteam/**', '*.config.js'],
+    files: ['server/**', 'scripts/**', 'examples/**/server.js', 'test/**', 'redteam/**', '*.config.js'],
     languageOptions: { globals: { ...globals.node } }
   }
 ];

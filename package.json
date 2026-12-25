@@ -29,6 +29,14 @@
       "types": "./src/index.d.ts",
       "default": "./src/index.js"
     },
+    "./element": {
+      "types": "./src/element.d.ts",
+      "default": "./src/element.js"
+    },
+    "./locales": {
+      "types": "./src/locales.d.ts",
+      "default": "./src/locales.js"
+    },
     "./style.css": "./src/driftcha.css",
     "./server": {
       "types": "./server/api.d.ts",
@@ -42,14 +50,17 @@
     "README.md"
   ],
   "sideEffects": [
-    "*.css"
+    "*.css",
+    "./src/element.js",
+    "./src/standalone.js"
   ],
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && vite build --config vite.lib.config.js",
     "preview": "vite preview",
     "start": "node server/index.js",
-    "serve": "vite build && node server/index.js",
+    "serve": "npm run build && node server/index.js",
+    "example": "node examples/form/server.js",
     "test": "node --test",
     "lint": "eslint .",
     "format": "prettier --write .",

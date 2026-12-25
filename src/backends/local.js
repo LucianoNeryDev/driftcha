@@ -3,6 +3,7 @@ import { Scene } from '../core/scene.js';
 import { canvasGlyphs } from '../core/canvas-glyphs.js';
 import { secureCode, secureHex } from '../core/random.js';
 import { checkPow } from '../pow/pow.js';
+import { validateChallenge } from '../validate.js';
 
 /*
  * Backend contract (shared with createServerBackend):
@@ -14,10 +15,11 @@ import { checkPow } from '../pow/pow.js';
  *
  *   Challenge: { id, stageIndex, stages: [{ id, label, description, color }], length, source }
  *   Outcome:   { result: 'wrong' | 'next' | 'solved' | 'reloaded' | 'expired' | 'rejected' | 'early',
- *                challenge?: Challenge, token?: string | null }
+ *                challenge?: Challenge, token?: string | null, expiresIn?: number | null }
  *
  *   'early' (server only): the answer came in before the minimum solve time and was
- *   not checked; the challenge stays live.
+ *   not checked; the challenge stays live. `expiresIn` (server only) comes with the
+ *   token: how long it is valid, in ms.
  */
 
 /** Frame source that simulates the noise field in the page. */
@@ -47,8 +49,8 @@ class LocalSource {
  * lives in page memory. Use `createServerBackend` to keep it on a server.
  */
 export function createLocalBackend({ stages = DEFAULT_STAGES, length = 4, pow = {} } = {}) {
-  if (!stages.length) throw new Error('Driftcha: at least one stage is required');
   const powConfig = { ...POW, ...pow };
+  validateChallenge({ stages, length, pow: powConfig });
   const stageInfo = stages.map(({ id, label, description, color }) => ({ id, label, description, color }));
 
   let scene = null;
