@@ -11,11 +11,11 @@ import {
   type Driftcha,
   type Stage
 } from '../src/index.js';
-import { clientKey, createApi } from '../server/api.js';
+import { clientKey, createApi, memoryTokenStore, type TokenStore } from '../server/api.js';
 
 const stages: Stage[] = DEFAULT_STAGES.map(stage => ({ ...stage, decoys: 1 }));
 const local: Backend = createLocalBackend({ stages, length: 5, pow: { bits: 14 } });
-const remote: Backend = createServerBackend({ endpoint: '/api', suspendAfter: 5000 });
+const remote: Backend = createServerBackend({ endpoint: '/api', action: 'login', suspendAfter: 5000 });
 
 const widget: Driftcha = createDriftcha('#captcha', {
   backend: Math.random() > 0.5 ? local : remote,
@@ -35,12 +35,22 @@ console.log(ok);
 const api = createApi({
   secret: 'dev',
   fps: 24,
+  siteverifySecret: 'shared with the site backend',
+  cors: ['https://example.com'],
+  maxStreamsPerIp: 4,
+  tokenStore: { claim: async (id, expiresAt) => id.length > 0 && expiresAt > Date.now() },
   rateLimit: { streams: 30 },
   clientIp: req => String(req.headers['x-real-ip'] ?? req.socket.remoteAddress),
   onChallenge: ({ code }) => console.log(code.length)
 });
 const key: string = clientKey('2001:db8::1');
 console.log(key);
+const store: TokenStore = memoryTokenStore();
+console.log(store.claim('id', Date.now()));
+api.verifyToken('token', { action: 'login' }).then(result => {
+  if (result.success) console.log(result.hostname?.length);
+  else console.log(result.error === 'action-mismatch');
+});
 http.createServer((req, res) => api.middleware(req, res, () => res.end())).listen(8787);
 
 // @ts-expect-error -- theme must be 'light' or 'dark'

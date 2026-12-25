@@ -15,10 +15,11 @@ import { validateChallenge } from '../validate.js';
  *
  *   Challenge: { id, stageIndex, stages: [{ id, label, description, color }], length, source }
  *   Outcome:   { result: 'wrong' | 'next' | 'solved' | 'reloaded' | 'expired' | 'rejected' | 'early',
- *                challenge?: Challenge, token?: string | null }
+ *                challenge?: Challenge, token?: string | null, expiresIn?: number | null }
  *
  *   'early' (server only): the answer came in before the minimum solve time and was
- *   not checked; the challenge stays live.
+ *   not checked; the challenge stays live. `expiresIn` (server only) comes with the
+ *   token: how long it is valid, in ms.
  */
 
 /** Frame source that simulates the noise field in the page. */

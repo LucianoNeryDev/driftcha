@@ -73,6 +73,7 @@ test('plays a session through the server', async () => {
     if (outcome.challenge) challenge = outcome.challenge;
   }
   assert.equal(typeof outcome.token, 'string');
+  assert.equal(outcome.expiresIn, 120_000);
   challenge.source.dispose();
   backend.dispose();
 });
@@ -171,5 +172,28 @@ test('a refused stream reports an error with its status', async () => {
   first.source.dispose();
   const outcome = await backend.act('reload', { nonces: prove(backend, 'reload') });
   await assert.rejects(ready(outcome.challenge.source), { status: 429 });
+  backend.dispose();
+});
+
+test('dispose closes the session on the server', async () => {
+  const { endpoint, state } = await serve({ maxSessionsPerIp: 1 });
+  const backend = createServerBackend({ endpoint, action: 'login' });
+  const challenge = await backend.start();
+  challenge.source.dispose();
+  backend.dispose();
+  backend.dispose(); // twice is fine
+  await sleep(100);
+
+  const next = createServerBackend({ endpoint });
+  (await next.start()).source.dispose(); // the only slot is free again
+  assert.equal(state.sessions.length, 2);
+  next.dispose();
+});
+
+test('a refused request carries the wait time', async () => {
+  const { endpoint } = await serve({ rateLimit: { sessions: 1 } });
+  const backend = createServerBackend({ endpoint });
+  (await backend.start()).source.dispose();
+  await assert.rejects(backend.start(), err => err.status === 429 && err.retryAfter > 0);
   backend.dispose();
 });

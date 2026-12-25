@@ -1,5 +1,12 @@
 import { FrameDecoder } from '../core/codec.js';
 
+/** An error for a refused request: the server's own words, `status` and `retryAfter` (s). */
+async function refusal(res, fallback) {
+  const data = await res.json().catch(() => null);
+  const retryAfter = Number(res.headers.get('retry-after')) || null;
+  return Object.assign(new Error(data?.error || fallback), { status: res.status, retryAfter });
+}
+
 /**
  * Frame source fed by the server's binary frame stream (see core/codec.js).
  * Calls `onReady` after the first frame, `onEnd` if the server closes the
@@ -37,9 +44,9 @@ class RemoteSource {
     try {
       const res = await fetch(this.url, { signal: controller.signal, cache: 'no-store' });
       if (!res.ok || !res.body) {
-        res.body?.cancel().catch(() => {});
+        const err = await refusal(res, `Frame stream failed (HTTP ${res.status})`);
         if (res.status === 410) return live() && this.end();
-        throw Object.assign(new Error(`Frame stream failed (HTTP ${res.status})`), { status: res.status });
+        throw err;
       }
       const reader = res.body.getReader();
       for (;;) {
@@ -101,11 +108,12 @@ class RemoteSource {
 /**
  * Talks to a Driftcha server (see server/api.js). The server picks the code,
  * renders the noise and streams frames; the answer never reaches the page.
- * @param {{ endpoint?: string, suspendAfter?: number }} [options] `endpoint` is the
- *   API base URL, default '/api'. `suspendAfter` (ms, default 3000) is how long the
+ * @param {{ endpoint?: string, action?: string, suspendAfter?: number }} [options] `endpoint`
+ *   is the API base URL, default '/api'. `action` names what the check is for ('login',
+ *   'comment', …); it is signed into the pass token. `suspendAfter` (ms, default 3000) is how long the
  *   frame stream stays open after the widget is hidden or scrolled out of view.
  */
-export function createServerBackend({ endpoint = '/api', suspendAfter = 3000 } = {}) {
+export function createServerBackend({ endpoint = '/api', action, suspendAfter = 3000 } = {}) {
   const base = endpoint.replace(/\/+$/, '');
   const abort = new AbortController();
   let session = '';
@@ -121,12 +129,9 @@ export function createServerBackend({ endpoint = '/api', suspendAfter = 3000 } =
       cache: 'no-store',
       signal: abort.signal
     });
+    if (!res.ok) throw await refusal(res, `Server responded with HTTP ${res.status}`);
     const data = await res.json().catch(() => null);
-    if (!res.ok || !data) {
-      const err = new Error(data?.error || `Server responded with HTTP ${res.status}`);
-      err.status = res.status;
-      throw err;
-    }
+    if (!data) throw Object.assign(new Error('The server sent no JSON'), { status: res.status });
     return data;
   }
 
@@ -143,7 +148,7 @@ export function createServerBackend({ endpoint = '/api', suspendAfter = 3000 } =
   }
 
   async function open() {
-    const data = await call('session', session ? { replace: session } : {});
+    const data = await call('session', { replace: session || undefined, action });
     session = data.session;
     stages = data.stages;
     return adopt(data.challenge);
@@ -174,17 +179,29 @@ export function createServerBackend({ endpoint = '/api', suspendAfter = 3000 } =
         // restarted). That is an expired code with one more step: a new session.
         return { result: 'expired', challenge: await this.start(), token: null };
       }
+      if (data.result === 'solved') session = ''; // the server has closed it
       if (data.pow && current) current.pow = data.pow; // proofs are single-use; fresh prefixes
       return {
         result: data.result,
         challenge: data.challenge ? adopt(data.challenge) : null,
-        token: data.token ?? null
+        token: data.token ?? null,
+        expiresIn: data.expiresIn ?? null
       };
     },
 
-    /** Gives up requests still under way. Frame sources are disposed by the widget. */
+    /**
+     * Gives up requests still under way and frees the session's slot on the server.
+     * Frame sources are disposed by the widget.
+     */
     dispose() {
+      if (abort.signal.aborted) return;
       abort.abort();
+      if (!session) return;
+      const query = new URLSearchParams({ session });
+      session = '';
+      // `keepalive` lets it finish when the page is being left. Best effort: a session
+      // that is not closed times out on the server.
+      fetch(`${base}/session?${query}`, { method: 'DELETE', keepalive: true }).catch(() => {});
     }
   };
 }

@@ -2,22 +2,30 @@
 // Standalone mock server: the API from ./api.js plus the built demo from ../dist.
 //   npm run serve          build, then start on http://localhost:8787
 //   PORT=3000 npm start    start without rebuilding
-// HOST picks the interface to listen on (all of them by default; HOST=127.0.0.1
-// keeps it to this machine). DRIFTCHA_SECRET sets a fixed HMAC key for pass tokens
-// (random per process otherwise).
+//
+// HOST                         interface to listen on (all of them by default;
+//                              127.0.0.1 keeps it to this machine)
+// DRIFTCHA_SECRET              fixed HMAC key for pass tokens (random per process otherwise)
+// DRIFTCHA_SITEVERIFY_SECRET   callers of /api/siteverify must send this as `secret`
+// DRIFTCHA_CORS                other origins that may use the widget endpoints, comma
+//                              separated (https://a.example,https://b.example), or *
+// DRIFTCHA_CLIENT_IP_HEADER    behind a reverse proxy: the header it puts the client
+//                              address in, such as x-real-ip. Only set it when every
+//                              request comes through that proxy, or clients can lie.
 
 import http from 'node:http';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApi } from './api.js';
+import { optionsFromEnv } from './env.js';
 import { createStatic } from './static.js';
 
 const ROOT = resolve(fileURLToPath(new URL('../dist', import.meta.url)));
 const PORT = Number(process.env.PORT) || 8787;
 const HOST = process.env.HOST || undefined;
 
-const api = createApi({ secret: process.env.DRIFTCHA_SECRET });
+const api = createApi(optionsFromEnv(process.env));
 const serveStatic = createStatic(ROOT);
 
 const server = http.createServer((req, res) => api.middleware(req, res, () => serveStatic(req, res)));

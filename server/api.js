@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
 import { DEFAULT_STAGES, FIELD, POW } from '../src/config.js';
 import { Scene } from '../src/core/scene.js';
@@ -19,13 +19,15 @@ import { fail, validateChallenge } from '../src/validate.js';
  *
  * Endpoints (all JSON unless noted):
  *   GET  /api/health                                   -> { ok: true }
- *   POST /api/session    { replace? }                  -> { session, stages, challenge }
+ *   POST /api/session    { replace?, action? }         -> { session, stages, challenge }
+ *   DELETE /api/session?session=                       -> 204, the session's slot is free again
  *   GET  /api/stream?session=&challenge=               -> binary frame stream
  *   POST /api/verify     { session, challenge, answer, nonces }
  *   POST /api/reload     { session, challenge, nonces }
  *        -> { result: 'wrong' | 'next' | 'solved' | 'reloaded' | 'expired' | 'rejected' | 'early',
- *             challenge?, pow?, token? }
- *   POST /api/siteverify { token }                     -> { success, challengeId?, issuedAt?, error? }
+ *             challenge?, pow?, token?, expiresIn? }
+ *   POST /api/siteverify { token, secret?, action?, hostname? }
+ *        -> { success, challengeId?, issuedAt?, action?, hostname?, error? }
  *
  * Session, verify, reload and stream requests are rate limited per client (HTTP 429
  * with Retry-After), and an answer sent less than `minSolveTime` after the
@@ -45,6 +47,7 @@ const DEFAULTS = {
   maxSessions: 1000,
   maxSessionsPerIp: 30,
   maxStreams: 64,
+  maxStreamsPerIp: 16,
   // Answers sent sooner than this (ms) after the challenge's first streamed frame are
   // refused unread. People take about 8 s; it mainly slows bots down. 0 turns it off.
   minSolveTime: 4000,
@@ -55,6 +58,13 @@ const DEFAULTS = {
   // proxy's client-address header here, or every visitor shares one IP.
   clientIp: req => req.socket?.remoteAddress ?? 'unknown',
   secret: undefined, // HMAC key for pass tokens; random per process when unset
+  // When set, POST /api/siteverify answers only callers that send it as `secret`.
+  siteverifySecret: undefined,
+  // Remembers which pass tokens were spent; see memoryTokenStore().
+  tokenStore: undefined,
+  // Other origins whose pages may use the widget endpoints: '*', an origin, a list of
+  // origins, or origin => boolean. Unset: same origin only (no CORS headers).
+  cors: undefined,
   onChallenge: undefined, // ({ session, id, stage, code }) => void. Tests/inspection only.
   // ({ challenge, index, owner }) => void, after each streamed frame. `owner` maps
   // every pixel to 0 (background) or a shape layer id and is reused, so copy it.
@@ -65,7 +75,8 @@ const DEFAULTS = {
 const RETIRE_GRACE = 2000; // ms a replaced challenge keeps streaming while the client switches
 const BODY_LIMIT = 8192; // bytes of JSON a request may carry
 const BODY_DRAIN = 1 << 20; // bytes of an oversized body read and dropped before hanging up
-const TOKEN_LIMIT = 1024; // characters; real tokens are about 200
+const TOKEN_LIMIT = 1024; // characters; real tokens are about 250
+const ACTION = /^[\w.:/-]{1,64}$/; // what a session's `action` may look like
 
 /**
  * The key limits and penalties are counted under. IPv4 addresses (also when written
@@ -95,6 +106,69 @@ export function clientKey(address) {
   return `${prefix.join(':')}::/64`;
 }
 
+/**
+ * The default `tokenStore`: spent tokens in this process's memory. Several processes
+ * sharing one `secret`, or a restart with a fixed one, need a shared store instead, or a
+ * token could be spent once per process. A store has one method:
+ *
+ *   claim(id, expiresAt) => boolean | Promise<boolean>
+ *
+ * It returns true for the first claim of an id and false for every later one, at least
+ * until `expiresAt` (ms since the epoch). It must be atomic, like Redis `SET NX PXAT`.
+ */
+export function memoryTokenStore() {
+  const used = new Map(); // token id -> expiry
+  let sweptAt = 0;
+  return {
+    claim(id, expiresAt) {
+      const now = Date.now();
+      if (now - sweptAt > 30_000) {
+        sweptAt = now;
+        for (const [key, exp] of used) if (now > exp) used.delete(key);
+      }
+      if (used.has(id)) return false;
+      used.set(id, expiresAt);
+      return true;
+    }
+  };
+}
+
+/** Turns the `cors` option into `origin => boolean`; null when it is off. */
+function originCheck(cors) {
+  if (cors === undefined || cors === null || cors === false) return null;
+  if (typeof cors === 'function') return cors;
+  if (cors === '*') return () => true;
+  const list = Array.isArray(cors) ? cors : [cors];
+  for (const origin of list) {
+    let exact = false;
+    try {
+      exact = new URL(origin).origin === origin;
+    } catch {
+      /* not a URL */
+    }
+    // 'https://example.com/' would silently never match a browser's Origin header.
+    if (!exact) fail(`cors: ${JSON.stringify(origin)} is not an origin like 'https://example.com'`);
+  }
+  const allowed = new Set(list);
+  return origin => allowed.has(origin);
+}
+
+/** The host name in a request's Origin header, or null. */
+function originHost(req) {
+  try {
+    return new URL(req.headers.origin).hostname.slice(0, 253) || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Compares secrets of any length without giving away how much of them matched. */
+function sameSecret(given, expected) {
+  if (typeof given !== 'string') return false;
+  const digest = text => createHash('sha256').update(text).digest();
+  return timingSafeEqual(digest(given), digest(expected));
+}
+
 /** Throws on settings that would otherwise only fail later, inside a request. */
 function validate(cfg) {
   const positive = name => {
@@ -108,12 +182,19 @@ function validate(cfg) {
     'tokenTtl',
     'maxSessions',
     'maxSessionsPerIp',
-    'maxStreams'
+    'maxStreams',
+    'maxStreamsPerIp'
   ])
     positive(name);
   if (!(Number.isFinite(cfg.minSolveTime) && cfg.minSolveTime >= 0)) fail('minSolveTime must be >= 0');
   if (cfg.minSolveTime >= cfg.challengeTtl) fail('minSolveTime must be shorter than challengeTtl');
   if (typeof cfg.clientIp !== 'function') fail('clientIp must be a function');
+  // An empty string is most likely an environment variable that did not arrive.
+  const { siteverifySecret, tokenStore } = cfg;
+  if (siteverifySecret !== undefined && (typeof siteverifySecret !== 'string' || !siteverifySecret))
+    fail('siteverifySecret must be a non-empty string');
+  if (tokenStore !== undefined && typeof tokenStore?.claim !== 'function')
+    fail('tokenStore must have a claim() method');
 
   const { rateLimit } = cfg;
   if (!(Number.isFinite(rateLimit.window) && rateLimit.window > 0)) fail('rateLimit.window must be positive');
@@ -218,6 +299,8 @@ export function createApi(options = {}) {
     rateLimit: { ...DEFAULTS.rateLimit, ...options.rateLimit }
   };
   validate(cfg);
+  const allowsOrigin = originCheck(cfg.cors);
+  const tokenStore = cfg.tokenStore ?? memoryTokenStore();
   const clientOf = req => clientKey(cfg.clientIp(req));
   const secret = cfg.secret ? Buffer.from(String(cfg.secret)) : randomBytes(32);
   const stageInfo = cfg.stages.map(({ id, label, description, color }) => ({
@@ -226,9 +309,8 @@ export function createApi(options = {}) {
     description,
     color
   }));
-  const sessions = new Map(); // id -> { id, ip, stage, challenge, touched }
-  const clients = new Map(); // client key -> { attempts, sessions, streams, penalties }
-  const usedTokens = new Map(); // token id -> expiry
+  const sessions = new Map(); // id -> { id, ip, action, hostname, stage, challenge, touched }
+  const clients = new Map(); // client key -> { attempts, sessions, streams, penalties, open }
   let streams = 0;
 
   const sweeper = setInterval(sweep, 30_000);
@@ -238,7 +320,8 @@ export function createApi(options = {}) {
 
   function client(ip) {
     let c = clients.get(ip);
-    if (!c) clients.set(ip, (c = { attempts: [], sessions: [], streams: [], penalties: [] }));
+    // `open` counts frame streams running now; the lists are recent events.
+    if (!c) clients.set(ip, (c = { attempts: [], sessions: [], streams: [], penalties: [], open: 0 }));
     return c;
   }
 
@@ -337,6 +420,30 @@ export function createApi(options = {}) {
     }
   }
 
+  /**
+   * Checks a pass token and spends it. `expected` can name the action and the host name
+   * the token has to be for; a token that fails that check is not spent.
+   */
+  async function verifyToken(token, expected = {}) {
+    const no = error => ({ success: false, error });
+    const data = readToken(token);
+    if (!data) return no('invalid-token');
+    if (Date.now() > data.exp) return no('expired-token');
+    const action = data.act ?? null;
+    const hostname = data.host ?? null;
+    const { action: wantAction, hostname: wantHost } = expected ?? {};
+    if (wantAction !== undefined && wantAction !== action) return no('action-mismatch');
+    if (wantHost !== undefined && wantHost !== hostname) return no('hostname-mismatch');
+    if (!(await tokenStore.claim(data.jti, data.exp))) return no('already-used');
+    return {
+      success: true,
+      challengeId: data.cid,
+      issuedAt: new Date(data.iat).toISOString(),
+      action,
+      hostname
+    };
+  }
+
   // ---------------------------------------------------------------- handlers
 
   async function createSession(req, res) {
@@ -344,6 +451,9 @@ export function createApi(options = {}) {
     const wait = hit(client(ip).sessions, cfg.rateLimit.sessions);
     if (wait) return tooMany(res, wait);
     const body = await readJson(req);
+    const action = body.action ?? null;
+    if (action !== null && !(typeof action === 'string' && ACTION.test(action)))
+      return send(res, 400, { error: 'invalid action' });
 
     const previous = sessions.get(String(body.replace ?? ''));
     if (previous && previous.ip === ip) dropSession(previous);
@@ -354,10 +464,35 @@ export function createApi(options = {}) {
       return send(res, 429, { error: 'Too many sessions. Try again later.' });
     if (sessions.size >= cfg.maxSessions) return send(res, 503, { error: 'Server busy. Try again later.' });
 
-    const session = { id: secureHex(16), ip, stage: 0, challenge: null, touched: Date.now() };
+    // The visitor left before the answer: nobody would ever use or close this session.
+    if (res.destroyed) return;
+
+    const session = {
+      id: secureHex(16),
+      ip,
+      action,
+      hostname: originHost(req),
+      stage: 0,
+      challenge: null,
+      touched: Date.now()
+    };
     sessions.set(session.id, session);
+    res.once('close', () => {
+      if (!res.writableFinished) dropSession(session);
+    });
     const ch = newChallenge(session, 0);
     send(res, 200, { session: session.id, stages: stageInfo, challenge: publicChallenge(ch) });
+  }
+
+  /**
+   * Frees a session's slot when its widget goes away. Knowing the id is enough: it is
+   * random and only its owner got it. Rate limits and penalties are kept per client, so
+   * closing a session doesn't reset them. Unknown ids get the same answer.
+   */
+  function closeSession(res, url) {
+    const session = sessions.get(url.searchParams.get('session') ?? '');
+    if (session) dropSession(session);
+    res.writeHead(204, { 'Cache-Control': 'no-store' }).end();
   }
 
   async function act(action, req, res) {
@@ -423,20 +558,26 @@ export function createApi(options = {}) {
       jti: secureHex(8),
       sid: session.id,
       cid: ch.id,
+      act: session.action ?? undefined,
+      host: session.hostname ?? undefined,
       iat: now,
       exp: now + cfg.tokenTtl
     });
-    send(res, 200, { result: 'solved', token });
+    send(res, 200, { result: 'solved', token, expiresIn: cfg.tokenTtl });
   }
 
   async function siteVerify(req, res) {
     const body = await readJson(req);
-    const data = readToken(body.token);
-    if (!data) return send(res, 200, { success: false, error: 'invalid-token' });
-    if (Date.now() > data.exp) return send(res, 200, { success: false, error: 'expired-token' });
-    if (usedTokens.has(data.jti)) return send(res, 200, { success: false, error: 'already-used' });
-    usedTokens.set(data.jti, data.exp);
-    send(res, 200, { success: true, challengeId: data.cid, issuedAt: new Date(data.iat).toISOString() });
+    if (cfg.siteverifySecret !== undefined && !sameSecret(body.secret, cfg.siteverifySecret))
+      return send(res, 200, { success: false, error: 'invalid-secret' });
+    send(
+      res,
+      200,
+      await verifyToken(body.token, {
+        action: body.action ?? undefined,
+        hostname: body.hostname ?? undefined
+      })
+    );
   }
 
   function stream(req, res, url) {
@@ -446,9 +587,13 @@ export function createApi(options = {}) {
       return send(res, 410, { error: 'challenge expired' });
     }
     // Every open builds a new scene, so opens are limited like the other requests.
-    const wait = hit(client(clientOf(req)).streams, cfg.rateLimit.streams);
+    const viewer = client(clientOf(req));
+    const wait = hit(viewer.streams, cfg.rateLimit.streams);
     if (wait) return tooMany(res, wait);
     ch.stream?.stop(); // one viewer per challenge
+    // One address must not be able to take every slot the server has.
+    if (viewer.open >= cfg.maxStreamsPerIp)
+      return send(res, 429, { error: 'Too many open streams. Try again later.' });
     if (streams >= cfg.maxStreams) return send(res, 503, { error: 'Server busy. Try again later.' });
 
     const stage = cfg.stages[ch.stage];
@@ -463,6 +608,7 @@ export function createApi(options = {}) {
       'X-Accel-Buffering': 'no'
     });
     streams++;
+    viewer.open++;
 
     let open = true;
     let blocked = false;
@@ -472,6 +618,7 @@ export function createApi(options = {}) {
       open = false;
       clearInterval(timer);
       streams--;
+      viewer.open--;
       if (ch.stream === handle) ch.stream = null;
       res.end();
     };
@@ -526,6 +673,7 @@ export function createApi(options = {}) {
     }
     const idle = Math.max(cfg.rateLimit.window, cfg.pow.penaltyWindow);
     for (const [ip, c] of clients) {
+      if (c.open) continue; // still watching; its count has to survive
       const last = Math.max(
         c.attempts.at(-1) ?? 0,
         c.sessions.at(-1) ?? 0,
@@ -534,7 +682,6 @@ export function createApi(options = {}) {
       );
       if (now - last >= idle) clients.delete(ip);
     }
-    for (const [id, exp] of usedTokens) if (now > exp) usedTokens.delete(id);
   }
 
   async function middleware(req, res, next) {
@@ -549,8 +696,27 @@ export function createApi(options = {}) {
 
     const route = match[1];
     try {
+      // siteverify is for backends; pages on other origins have no business there.
+      if (allowsOrigin && route !== 'siteverify') {
+        res.setHeader('Vary', 'Origin');
+        const { origin } = req.headers;
+        const allowed = !!origin && !!(await allowsOrigin(origin));
+        if (allowed) {
+          res.setHeader('Access-Control-Allow-Origin', origin);
+          res.setHeader('Access-Control-Expose-Headers', 'Retry-After');
+        }
+        if (req.method === 'OPTIONS') {
+          if (allowed) {
+            res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE');
+            res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+            res.setHeader('Access-Control-Max-Age', '600');
+          }
+          return res.writeHead(204).end();
+        }
+      }
       if (req.method === 'GET' && route === 'health') return send(res, 200, { ok: true, mode: 'mock' });
       if (req.method === 'GET' && route === 'stream') return stream(req, res, url);
+      if (req.method === 'DELETE' && route === 'session') return closeSession(res, url);
       if (req.method !== 'POST') return send(res, 405, { error: 'method not allowed' });
       switch (route) {
         case 'session':
@@ -582,8 +748,7 @@ export function createApi(options = {}) {
     clearInterval(sweeper);
     for (const session of [...sessions.values()]) dropSession(session);
     clients.clear();
-    usedTokens.clear();
   }
 
-  return { middleware, close };
+  return { middleware, verifyToken, close };
 }

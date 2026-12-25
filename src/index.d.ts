@@ -148,6 +148,8 @@ export interface Outcome {
   challenge?: Challenge | null;
   /** Pass token, only with `result: 'solved'` in server mode. */
   token?: string | null;
+  /** How long the token is valid, in ms. */
+  expiresIn?: number | null;
 }
 
 export interface PowParams {
@@ -182,6 +184,12 @@ export function createLocalBackend(options?: LocalBackendOptions): Backend;
 export interface ServerBackendOptions {
   /** API base URL. Default `'/api'`. */
   endpoint?: string;
+  /**
+   * What the check is for (`'login'`, `'comment'`, …): 1-64 letters, digits or `_.:/-`.
+   * It is signed into the pass token, so your backend can refuse a token made for
+   * something else.
+   */
+  action?: string;
   /**
    * How long (ms) the frame stream stays open once the widget is scrolled out of view
    * or its tab is hidden. It reopens when the widget is seen again. Default 3000.

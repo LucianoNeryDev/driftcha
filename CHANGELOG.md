@@ -90,6 +90,8 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Mock server: one client IP can hold at most 16 frame streams at a time
+  (`maxStreamsPerIp`). It could take all 64 before.
 - Package metadata and README links point at this repository (`LucianoNeryDev/driftcha`); the
   original author credit and the license notice are unchanged. The README no longer
   links a hosted demo or a CI badge, because this fork publishes neither.
@@ -98,6 +100,21 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `siteverifySecret` on `createApi()`: `siteverify` then answers only callers that send it.
+- `action` on `createServerBackend()`: signed into the pass token, together with the host
+  name of the page's `Origin`. `siteverify` returns both and can check them (`action`,
+  `hostname`).
+- `createApi().verifyToken()`: checks and spends a token without an HTTP request.
+- `tokenStore` option and `memoryTokenStore()`: spent tokens can be kept in a shared store,
+  so that a token can't be used once per process.
+- `cors` option: pages on other origins can use the server.
+- `DELETE /api/session`, sent by the widget's `destroy()`. Removed widgets used to hold
+  their session slot until it timed out. A session whose request was given up before the
+  answer is closed as well.
+- `maxStreamsPerIp` option: see below.
+- `expiresIn` in the `solved` answer: how long the pass token is valid.
+- Standalone server: `DRIFTCHA_SITEVERIFY_SECRET`, `DRIFTCHA_CORS` and
+  `DRIFTCHA_CLIENT_IP_HEADER`.
 - `noise` and `jitter` stage parameters (default 0): one-frame random dots and
   per-frame one-pixel wobble, applied to digits and background alike.
 - Lab page (`/lab/` on the dev server) to try motion settings live and tally your own

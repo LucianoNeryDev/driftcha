@@ -234,19 +234,59 @@ POST /api/verify   ────────────────────�
 
 your backend
 POST /api/siteverify { token } ─────────► signature, expiry, single use
-                   ◄───────────────────── { success: true, challengeId }
+                   ◄───────────────────── { success: true, challengeId, … }
 ```
+
+### Checking the token
+
+The token in the form means nothing until your backend has checked it, and it can be
+checked only once. From any language, over HTTP:
+
+```js
+const res = await fetch('https://captcha.example.com/api/siteverify', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    token: form['driftcha-token'],
+    secret: process.env.DRIFTCHA_SITEVERIFY_SECRET,
+    action: 'sign-up' // optional: refuse a token made for something else
+  })
+});
+const { success, error } = await res.json();
+```
+
+A Node.js backend that mounts the middleware itself can skip the request:
+
+```js
+const captcha = createApi({ secret: process.env.DRIFTCHA_SECRET });
+const { success, error } = await captcha.verifyToken(form['driftcha-token'], { action: 'sign-up' });
+```
+
+`error` is `invalid-token`, `expired-token`, `already-used`, `action-mismatch`,
+`hostname-mismatch` or `invalid-secret`. A mismatch or a wrong secret does not spend the
+token.
+
+- **`secret`**: with `siteverifySecret` set, `siteverify` answers only callers that send
+  it. Without it, anyone who can reach the endpoint can spend a token they hold. Keep it
+  on your backend; it must never reach a page.
+- **`action`**: named by the widget (`createServerBackend({ action })`) and signed into
+  the token. Check it when several forms share one server, so that a token earned on a
+  cheap form can't be used on another.
+- **`hostname`**: the host name in the `Origin` header of the page that started the
+  session, `null` if there was none. It shows tokens that people earned on some other
+  website; a script can send any `Origin` it likes.
 
 ### Endpoints
 
 | Method & path          | Body                                     | Response                                                           |
 | ---------------------- | ---------------------------------------- | ------------------------------------------------------------------ |
 | `GET /api/health`      |                                          | `{ ok: true, mode: 'mock' }`                                       |
-| `POST /api/session`    | `{ replace? }`                           | `{ session, stages, challenge }`                                   |
+| `POST /api/session`    | `{ replace?, action? }`                  | `{ session, stages, challenge }`                                   |
+| `DELETE /api/session`  | query: `session`                         | HTTP 204. Frees the session's slot; `destroy()` sends it.          |
 | `GET /api/stream`      | query: `session`, `challenge`            | Binary frame stream (see [`src/core/codec.js`](src/core/codec.js)) |
-| `POST /api/verify`     | `{ session, challenge, answer, nonces }` | `{ result, challenge?, pow?, token? }`                             |
+| `POST /api/verify`     | `{ session, challenge, answer, nonces }` | `{ result, challenge?, pow?, token?, expiresIn? }`                 |
 | `POST /api/reload`     | `{ session, challenge, nonces }`         | `{ result, challenge?, pow? }`                                     |
-| `POST /api/siteverify` | `{ token }`                              | `{ success, challengeId?, issuedAt?, error? }`                     |
+| `POST /api/siteverify` | `{ token, secret?, action?, hostname? }` | `{ success, challengeId?, issuedAt?, action?, hostname?, error? }` |
 
 `result` is one of `wrong`, `next`, `solved`, `reloaded`, `expired`, `rejected`
 (bad proof of work) or `early` (answer sent before the minimum solve time; it was not
@@ -279,7 +319,7 @@ such as `express.json()`, it uses the `req.body` that parser left.
     stream opens per minute, on top of the open-session cap. IPv6 clients are counted
     per /64, because one subscriber usually has that whole range to rotate through.
 - Pass tokens are HMAC-signed, expire after two minutes, and verify only once.
-- Limits: open sessions per IP, total sessions, concurrent streams, request body size,
+- Limits: open sessions and concurrent streams per IP and in total, request body size,
   and challenge / session lifetimes.
 
 ### `createApi(options)`
@@ -299,10 +339,63 @@ such as `express.json()`, it uses the `req.body` that parser left.
 | `maxStreams`       | `64`             | Concurrent frame streams.                                                                                                            |
 | `minSolveTime`     | 4 s              | Earliest answer after the first streamed frame. `0` disables.                                                                        |
 | `rateLimit`        | see description  | Per IP per `window` (1 min): `attempts` (20 verify + reload), `sessions` (10), `streams` (60 stream opens). `Infinity` disables one. |
+| `maxStreamsPerIp`  | `16`             | Concurrent frame streams per client IP, so that one address can't take them all.                                                     |
+| `siteverifySecret` | none             | `siteverify` answers only callers that send this as `secret`.                                                                        |
+| `cors`             | off              | Other origins whose pages may use the widget: `'*'`, an origin, a list, or `origin => boolean`. Never applies to `siteverify`.       |
+| `tokenStore`       | memory           | Remembers spent tokens. See [Several processes](#several-processes).                                                                 |
 | `clientIp`         | socket address   | `req => string`. Behind a reverse proxy, read its client-address header, or everyone shares one IP. IPv6 is counted per /64.         |
 
 `createApi()` throws a `RangeError` for settings that cannot work (no stages, `fps` or
 `pow.bits` out of range, and so on) instead of failing later inside a request.
+
+### Another origin
+
+To run the server on its own host name, name the sites whose pages may use it:
+
+```js
+createApi({ cors: ['https://www.example.com'] });
+```
+
+```js
+createServerBackend({ endpoint: 'https://captcha.example.com/api' });
+```
+
+CORS tells browsers which pages may read the answers. It does not keep scripts out.
+
+### Several processes
+
+A session lives in the process that made it, because its frames are rendered there. Behind
+a load balancer, send all of a visitor's `/api` requests to the same process (sticky
+sessions, for example by client address).
+
+Pass tokens can be checked by any process that has the same `secret`, but each one
+remembers spent tokens only for itself. Give them a shared `tokenStore`, or a token could be
+used once per process (and again after a restart). With Redis:
+
+```js
+createApi({
+  secret: process.env.DRIFTCHA_SECRET,
+  tokenStore: {
+    // true for the first claim only
+    claim: async (id, expiresAt) =>
+      (await redis.set(`driftcha:${id}`, 1, { NX: true, PXAT: expiresAt })) === 'OK'
+  }
+});
+```
+
+If the store fails, the token is not accepted.
+
+### Standalone server settings
+
+`npm run serve` and `npm start` read these environment variables:
+
+| Variable                     | Meaning                                                                                                                                                                                                                                    |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `PORT`, `HOST`               | Where to listen: port 8787 on all interfaces by default.                                                                                                                                                                                   |
+| `DRIFTCHA_SECRET`            | The `secret` option.                                                                                                                                                                                                                       |
+| `DRIFTCHA_SITEVERIFY_SECRET` | The `siteverifySecret` option.                                                                                                                                                                                                             |
+| `DRIFTCHA_CORS`              | The `cors` option: origins separated by commas, or `*`.                                                                                                                                                                                    |
+| `DRIFTCHA_CLIENT_IP_HEADER`  | Behind a reverse proxy: the header that holds the client address, such as `x-real-ip`. Of a list (`x-forwarded-for`) the last entry counts. Set it only when every request comes through that proxy, or clients can make their address up. |
 
 The server draws digits from built-in vector stroke skeletons
 ([`src/core/vector-glyphs.js`](src/core/vector-glyphs.js)) because Node.js has no canvas
@@ -367,8 +460,8 @@ hold times are checked for scripted regularity.
   the server, and the page only ever sees noise frames. A bot has to actually read the
   motion. But it is a _reference implementation_: all state is in memory (one process,
   lost on restart), the limits are simple, and it has not been hardened or load-tested.
-  For production you would add persistent/shared storage (e.g. Redis), real rate
-  limiting at the edge, TLS, monitoring, and capacity planning for the streaming
+  For production you would add a shared store for spent tokens (`tokenStore`) and sticky
+  sessions if you run several processes, real rate limiting at the edge, TLS, monitoring, and capacity planning for the streaming
   bandwidth. Its per-IP limits and penalties also hit everyone behind a shared address
   (office NAT, carrier-grade NAT) together.
 - The click and typing checks run in the browser. They are behavioral signals that
@@ -426,6 +519,7 @@ driftcha/
 │   ├── api.js              Mock server: sessions, frame streaming, checks, tokens
 │   ├── api.d.ts            Its TypeScript declarations
 │   ├── static.js           Static file handler for the standalone server
+│   ├── env.js              Its settings from environment variables
 │   └── index.js            Standalone server (API + built demo)
 ├── src/
 │   ├── index.js            Public API
@@ -433,6 +527,7 @@ driftcha/
 │   ├── driftcha.js         Widget: DOM, flow, PoW-protected buttons
 │   ├── driftcha.css        Widget styles (themable via --dc-* properties)
 │   ├── config.js           Field size, default stages, PoW defaults
+│   ├── validate.js         Settings checks shared by the backends
 │   ├── messages.js         UI strings
 │   ├── backends/
 │   │   ├── local.js        Browser-only backend
