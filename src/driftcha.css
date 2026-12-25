@@ -83,6 +83,24 @@
   box-sizing: inherit;
 }
 
+driftcha-widget {
+  display: block;
+}
+
+driftcha-widget[hidden] {
+  display: none;
+}
+
+/* Focused from script only (after a pass), to keep the place in the tab order. */
+.driftcha:focus {
+  outline: none;
+}
+
+.driftcha:focus-visible {
+  outline: 2px solid var(--dc-accent);
+  outline-offset: 2px;
+}
+
 /* ---------------------------------------------------------------- header */
 
 .dc-head {
@@ -198,7 +216,7 @@
   height: 100%;
 }
 
-.dc-zoom {
+.dc-tool {
   position: absolute;
   top: 8px;
   right: 8px;
@@ -222,28 +240,48 @@
     transform 0.08s;
 }
 
-.dc-zoom:hover,
-.dc-zoom:focus-visible {
+.dc-tool:hover,
+.dc-tool:focus-visible {
   background: rgba(10, 10, 16, 0.85);
   opacity: 1;
 }
 
-.dc-zoom:active {
+.dc-tool:active {
   transform: scale(0.94);
 }
 
-.dc-zoom:focus-visible {
+.dc-tool:focus-visible {
   outline: 2px solid #fff;
   outline-offset: 2px;
 }
 
-.dc-zoom[hidden] {
+.dc-tool[hidden] {
   display: none;
 }
 
-.dc-zoom svg {
+.dc-tool svg {
   width: 16px;
   height: 16px;
+}
+
+.dc-pause {
+  right: 48px;
+}
+
+/* Paused, it moves to the middle of the frozen noise, where it can't be missed. */
+.dc-pause.is-paused {
+  inset: 0;
+  width: 64px;
+  height: 64px;
+  margin: auto;
+  border-radius: 50%;
+  background: rgba(10, 10, 16, 0.85);
+  opacity: 1;
+}
+
+.dc-pause.is-paused svg {
+  width: 28px;
+  height: 28px;
 }
 
 /* Enlarged view: the widget moves into a modal <dialog>. */
@@ -257,6 +295,11 @@
   overflow: visible;
   border: 0;
   background: transparent;
+}
+
+/* One more line under the controls. */
+.dc-dialog:has(.dc-alt) {
+  width: min(96vw, 1120px, calc((96vh - 238px) * 13 / 6 + 34px));
 }
 
 .dc-dialog::backdrop {
@@ -335,6 +378,11 @@
   box-shadow: 0 0 0 7px rgba(229, 72, 77, 0.2);
 }
 
+.dc-overlay[data-kind='expired'] .dc-overlay-icon {
+  background: #6b6b7b;
+  box-shadow: 0 0 0 7px rgba(107, 107, 123, 0.25);
+}
+
 .dc-overlay-icon svg {
   width: 24px;
   height: 24px;
@@ -361,6 +409,10 @@
   font: 600 13px/1 var(--dc-font);
   cursor: pointer;
   transition: background 0.15s;
+}
+
+.dc-overlay-button[hidden] {
+  display: none;
 }
 
 .dc-overlay-button:hover {
@@ -584,6 +636,30 @@
 
 .dc-status[data-tone='ok'] {
   color: var(--dc-ok);
+}
+
+.dc-alt {
+  display: inline-block;
+  margin: 6px 2px 0;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--dc-muted);
+  font: 13px/1.45 var(--dc-font);
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.dc-alt:hover {
+  color: var(--dc-text);
+}
+
+.dc-alt:focus-visible {
+  border-radius: 4px;
+  outline: 2px solid var(--dc-accent);
+  outline-offset: 2px;
 }
 
 /* ---------------------------------------------------------------- motion */
