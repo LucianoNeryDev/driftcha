@@ -1,4 +1,7 @@
-const PRESS_WINDOW = 1500; // ms from pointerdown to click
+// ms from pointerdown to click. Generous on purpose: a slow, deliberate press (tremor,
+// switch access, a heavy trackpad) is not a sign of automation, and a script can hold
+// a button for any time it likes.
+const PRESS_WINDOW = 10_000;
 const KEY_WINDOW = 1000; // ms from Enter/Space keydown to click
 const MIN_MOUSE_PRESS = 30; // ms
 const MIN_TOUCH_PRESS = 20; // ms
