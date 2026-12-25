@@ -11,6 +11,8 @@ import {
   type Driftcha,
   type Stage
 } from '../src/index.js';
+import '../src/element.js';
+import { LOCALES, matchLocale } from '../src/locales.js';
 import { clientKey, createApi, memoryTokenStore, type TokenStore } from '../server/api.js';
 
 const stages: Stage[] = DEFAULT_STAGES.map(stage => ({ ...stage, decoys: 1 }));
@@ -20,12 +22,20 @@ const remote: Backend = createServerBackend({ endpoint: '/api', action: 'login',
 const widget: Driftcha = createDriftcha('#captcha', {
   backend: Math.random() > 0.5 ? local : remote,
   theme: 'dark',
-  messages: { verify: 'Check' },
+  messages: { verify: 'Check', stages: { mono: { label: 'B/W' } } },
+  lang: 'en',
+  autoplay: false,
+  fieldName: 'driftcha-token',
+  restartable: false,
+  alternative: { label: 'Email me a link', onSelect: event => event.preventDefault() },
+  onExpire: ({ challengeId }) => console.log(challengeId),
   onSuccess: ({ challengeId, token }) => console.log(challengeId, token?.length),
   onFail: ({ stage, reason }) => console.log(stage, reason === 'typing'),
   onStageChange: ({ index, stage }) => console.log(index, stage.color)
 });
 widget.toggleZoom();
+if (widget.paused) widget.play();
+widget.restart({ focus: false });
 if (widget.solved && widget.token) widget.destroy();
 
 const ok: boolean = checkPow('prefix:', 16, 4, [1, 2, 3, 4]);
@@ -52,6 +62,12 @@ api.verifyToken('token', { action: 'login' }).then(result => {
   else console.log(result.error === 'action-mismatch');
 });
 http.createServer((req, res) => api.middleware(req, res, () => res.end())).listen(8787);
+
+const element = document.createElement('driftcha-widget');
+element.required = true;
+element.messages = { ...LOCALES[matchLocale(navigator.language)], verify: 'Go' };
+element.addEventListener('driftcha-success', e => console.log(e.detail.token, element.value.length));
+element.widget?.pause();
 
 // @ts-expect-error -- theme must be 'light' or 'dark'
 createDriftcha('#x', { theme: 'blue' });
