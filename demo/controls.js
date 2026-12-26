@@ -54,25 +54,29 @@ export function panels(root) {
 
 const timers = new WeakMap();
 
-async function copy(button, target) {
+/** Copies `text` and says so on the button and in the live region next to it. */
+export async function copyText(button, text) {
   let message = 'copied';
   try {
-    await navigator.clipboard.writeText(target.textContent.trim());
+    await navigator.clipboard.writeText(text);
   } catch {
     message = 'copy failed';
   }
-  const status = button.nextElementSibling; // the live region next to the button
+  button.dataset.label ??= button.textContent;
+  const status = button.nextElementSibling;
   clearTimeout(timers.get(button));
   button.textContent = message;
   status.textContent = message;
   timers.set(
     button,
     setTimeout(() => {
-      button.textContent = 'copy';
+      button.textContent = button.dataset.label;
       status.textContent = '';
     }, 2000)
   );
 }
+
+const copy = (button, target) => copyText(button, target.textContent.trim());
 
 export function mountCopyButtons() {
   if ('CommandEvent' in window) {

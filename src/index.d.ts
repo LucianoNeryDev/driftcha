@@ -172,6 +172,10 @@ export interface Outcome {
   token?: string | null;
   /** How long the token is valid, in ms. */
   expiresIn?: number | null;
+  /** What a passed benchmark session earns instead of a token. */
+  message?: string | null;
+  /** The code in `message`, for `GET /api/receipt/:code`. */
+  receipt?: string | null;
 }
 
 export interface PowParams {
@@ -204,6 +208,17 @@ export interface LocalBackendOptions {
  */
 export function createLocalBackend(options?: LocalBackendOptions): Backend;
 
+/** Settings of a benchmark session, whole numbers. Ranges: `src/benchmark.js`. */
+export interface BenchmarkSettings {
+  mode: 'mono' | 'color';
+  digits: number;
+  speed: number;
+  life: number;
+  noise: number;
+  distortion: number;
+  decoys: number;
+}
+
 export interface ServerBackendOptions {
   /** API base URL. Default `'/api'`. */
   endpoint?: string;
@@ -218,6 +233,11 @@ export interface ServerBackendOptions {
    * or its tab is hidden. It reopens when the widget is seen again. Default 3000.
    */
   suspendAfter?: number;
+  /**
+   * Ask for a single benchmark round with these settings instead of the server's own
+   * rounds. A pass gives a message, never a token. The server needs a `receiptStore`.
+   */
+  benchmark?: Partial<BenchmarkSettings>;
 }
 
 /** Talks to a Driftcha server; the answer never reaches the page. */

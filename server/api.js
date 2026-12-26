@@ -7,6 +7,7 @@ import { secureCode, secureHex } from '../src/core/random.js';
 import { encodeFrame } from '../src/core/codec.js';
 import { checkPow } from '../src/pow/pow.js';
 import { fail, validateChallenge } from '../src/validate.js';
+import { readSettings, settingsToQuery, settingsToStage } from '../src/benchmark.js';
 
 /**
  * Driftcha mock server: a zero-dependency reference implementation of the
@@ -25,11 +26,15 @@ import { fail, validateChallenge } from '../src/validate.js';
  *   POST /api/verify     { session, challenge, answer, nonces }
  *   POST /api/reload     { session, challenge, nonces, stage? }
  *        -> { result: 'wrong' | 'next' | 'solved' | 'reloaded' | 'expired' | 'rejected' | 'early',
- *             challenge?, pow?, token?, expiresIn? }
+ *             challenge?, pow?, token?, expiresIn?, message?, receipt? }
  *   POST /api/siteverify { token, secret?, action?, hostname? }
  *        -> { success, challengeId?, issuedAt?, action?, hostname?, error? }
  *   GET  /api/receipt/:code  (or /api/receipt?code=)
- *        -> { valid, receipt?, message?, issuedAt?, solveMs?, stages?, wrong?, reloads?, action?, hostname?, error? }
+ *        -> { valid, code?, message?, issuedAt?, solveMs?, wrong?, reloads?, settings?, error? }
+ *
+ * With a `receiptStore`, POST /api/session also takes `benchmark`: settings from
+ * src/benchmark.js for a single round. Passing it earns a message with a receipt code
+ * instead of a token: whoever opens the session picks how hard it is.
  *
  * Session, verify, reload and stream requests are rate limited per client (HTTP 429
  * with Retry-After), and an answer sent less than `minSolveTime` after the
@@ -65,10 +70,10 @@ const DEFAULTS = {
   siteverifySecret: undefined,
   // Remembers which pass tokens were spent; see memoryTokenStore().
   tokenStore: undefined,
-  // Optional store for shareable, non-consuming pass receipts (for bots/agents).
-  // See memoryReceiptStore(). Unset: solved responses omit `receipt` and `message`.
+  // Keeps the receipts of passed benchmark sessions (the agent page). See
+  // memoryReceiptStore(). Unset: there are no benchmark sessions.
   receiptStore: undefined,
-  // Optional origin/base URL included in receipt messages (e.g. 'https://driftcha.pages.dev').
+  // Where this server is reached, for the link in the pass message ('https://driftcha.pages.dev').
   receiptBaseUrl: undefined,
   // Other origins whose pages may use the widget endpoints: '*', an origin, a list of
   // origins, or origin => boolean. Unset: same origin only (no CORS headers).
@@ -83,12 +88,13 @@ const DEFAULTS = {
 const RETIRE_GRACE = 2000; // ms a replaced challenge keeps streaming while the client switches
 const BODY_LIMIT = 8192; // bytes of JSON a request may carry
 const BODY_DRAIN = 1 << 20; // bytes of an oversized body read and dropped before hanging up
+const BENCHMARK_TTL = 10 * 60_000; // agents that look at screenshots take minutes per code
 const TOKEN_LIMIT = 1024; // characters; real tokens are about 250
 const ACTION = /^[\w.:/-]{1,64}$/; // what a session's `action` may look like
 const RECEIPT_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'; // 32 unambiguous chars
 const RECEIPT_CODE = /^DRIFT-[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/;
 
-function generateReceiptCode() {
+function receiptCode() {
   const bytes = randomBytes(8);
   let out = '';
   for (let i = 0; i < 8; i++) out += RECEIPT_ALPHABET[bytes[i] & 31];
@@ -151,20 +157,15 @@ export function memoryTokenStore() {
 }
 
 /**
- * In-memory `receiptStore`: keeps up to `max` recent pass receipts so agents can share
- * a short verifiable code without spending the single-use form token. For deployments
- * that should survive restarts, back this with persistent storage (e.g. SQLite).
+ * The simplest `receiptStore`: the newest `max` receipts, in this process. Back it with
+ * a database if codes should outlive a restart.
  */
 export function memoryReceiptStore({ max = 10_000 } = {}) {
   const records = new Map(); // code -> record (insertion order = oldest first)
   return {
     save(record) {
-      if (records.has(record.code)) records.delete(record.code);
       records.set(record.code, record);
-      while (records.size > max) {
-        const oldest = records.keys().next().value;
-        records.delete(oldest);
-      }
+      if (records.size > max) records.delete(records.keys().next().value);
     },
     get(code) {
       return records.get(code) ?? null;
@@ -350,13 +351,8 @@ export function createApi(options = {}) {
   const receiptBaseUrl = cfg.receiptBaseUrl ? cfg.receiptBaseUrl.trim().replace(/\/+$/, '') : '';
   const clientOf = req => clientKey(cfg.clientIp(req));
   const secret = cfg.secret ? Buffer.from(String(cfg.secret)) : randomBytes(32);
-  const stageInfo = cfg.stages.map(({ id, label, description, color }) => ({
-    id,
-    label,
-    description,
-    color
-  }));
-  const sessions = new Map(); // id -> { id, ip, action, hostname, stage, passed, parked, challenge, touched }
+  const standard = { stages: cfg.stages, length: cfg.length, ttl: cfg.challengeTtl, settings: null };
+  const sessions = new Map(); // id -> { id, ip, action, hostname, game, stage, passed, parked, challenge, touched }
   const clients = new Map(); // client key -> { attempts, sessions, streams, penalties, open }
   let streams = 0;
 
@@ -417,12 +413,13 @@ export function createApi(options = {}) {
     let round = session.parked.get(stage);
     session.parked.delete(stage);
     if (!round || Date.now() > round.expires) {
-      round = { code: secureCode(cfg.length), expires: Date.now() + cfg.challengeTtl };
+      round = { code: secureCode(session.game.length), expires: Date.now() + session.game.ttl };
     }
     const ch = {
       id: secureHex(8),
       stage,
       passed: [...session.passed],
+      length: session.game.length,
       code: round.code,
       expires: round.expires,
       retiredAt: 0,
@@ -447,7 +444,7 @@ export function createApi(options = {}) {
       id: ch.id,
       stage: ch.stage,
       passed: ch.passed,
-      length: cfg.length,
+      length: ch.length,
       field: { width: FIELD.width, height: FIELD.height },
       fps: cfg.fps,
       pow: ch.pow
@@ -513,6 +510,13 @@ export function createApi(options = {}) {
     const action = body.action ?? null;
     if (action !== null && !(typeof action === 'string' && ACTION.test(action)))
       return send(res, 400, { error: 'invalid action' });
+    let game = standard;
+    if (body.benchmark !== undefined) {
+      const settings = cfg.receiptStore ? readSettings(body.benchmark) : null;
+      if (!settings) return send(res, 400, { error: 'invalid benchmark settings' });
+      const stages = [settingsToStage(settings)];
+      game = { stages, length: settings.digits, ttl: BENCHMARK_TTL, settings };
+    }
 
     const previous = sessions.get(String(body.replace ?? ''));
     if (previous && previous.ip === ip) dropSession(previous);
@@ -532,6 +536,7 @@ export function createApi(options = {}) {
       ip,
       action,
       hostname: originHost(req),
+      game, // the rounds to play and how
       stage: 0,
       passed: new Set(), // rounds read so far; all of them make a pass
       parked: new Map(), // stage -> { code, expires } of a round left for another one
@@ -547,7 +552,13 @@ export function createApi(options = {}) {
       if (!res.writableFinished) dropSession(session);
     });
     const ch = newChallenge(session, 0);
-    send(res, 200, { session: session.id, stages: stageInfo, challenge: publicChallenge(ch) });
+    const stages = game.stages.map(({ id, label, description, color }) => ({
+      id,
+      label,
+      description,
+      color
+    }));
+    send(res, 200, { session: session.id, stages, challenge: publicChallenge(ch) });
   }
 
   /**
@@ -571,7 +582,8 @@ export function createApi(options = {}) {
 
     // A reload may move to another round, as long as that one is still to be read.
     const stage = action === 'reload' ? (body.stage ?? session.stage) : session.stage;
-    const playable = Number.isInteger(stage) && !!cfg.stages[stage] && !session.passed.has(stage);
+    const { stages } = session.game;
+    const playable = Number.isInteger(stage) && !!stages[stage] && !session.passed.has(stage);
 
     const ch = session.challenge;
     if (!ch || Date.now() > ch.expires) {
@@ -623,7 +635,7 @@ export function createApi(options = {}) {
     }
 
     session.passed.add(session.stage);
-    const next = cfg.stages.findIndex((_, i) => !session.passed.has(i));
+    const next = stages.findIndex((_, i) => !session.passed.has(i));
     if (next >= 0) {
       return send(res, 200, {
         result: 'next',
@@ -634,6 +646,8 @@ export function createApi(options = {}) {
     retire(ch);
     sessions.delete(session.id);
     const now = Date.now();
+    if (session.game.settings)
+      return send(res, 200, { result: 'solved', ...(await passBenchmark(session, now)) });
     const token = signToken({
       jti: secureHex(8),
       sid: session.id,
@@ -643,46 +657,32 @@ export function createApi(options = {}) {
       iat: now,
       exp: now + cfg.tokenTtl
     });
-    const reply = { result: 'solved', token, expiresIn: cfg.tokenTtl };
-    if (cfg.receiptStore) {
-      // The session is already closed: a store that is down must not cost the pass.
-      try {
-        const record = await issueReceipt(session, now);
-        reply.receipt = record.code;
-        reply.message = record.message;
-      } catch (err) {
-        console.error('Driftcha: could not store a receipt', err);
-      }
-    }
-    send(res, 200, reply);
+    send(res, 200, { result: 'solved', token, expiresIn: cfg.tokenTtl });
   }
 
-  async function issueReceipt(session, now) {
-    let code = generateReceiptCode();
-    for (let i = 0; i < 4; i++) {
-      if (!(await cfg.receiptStore.get(code))) break;
-      code = generateReceiptCode();
-    }
-    const total = cfg.stages.length;
+  /** The message for whoever sent the agent, with a code that this server can look up. */
+  async function passBenchmark(session, now) {
+    const { settings } = session.game;
+    const { wrong, reloads } = session;
     const solveMs = Math.max(0, now - (session.firstFrameAt || session.createdAt));
-    const secs = (solveMs / 1000).toFixed(1);
-    const who = session.action ? ` for "${session.action}"` : '';
-    const reloadLabel = `${session.reloads} ${session.reloads === 1 ? 'reload' : 'reloads'}`;
-    const verifyUrl = `${receiptBaseUrl}/api/receipt/${code}`;
-    const message = `Passed Driftcha${who} (${total}/${total} rounds in ${secs}s, ${session.wrong} wrong, ${reloadLabel}). Code: ${code} — verify: ${verifyUrl}`;
-    const record = {
-      code,
-      message,
-      issuedAt: new Date(now).toISOString(),
-      solveMs,
-      stages: total,
-      wrong: session.wrong,
-      reloads: session.reloads,
-      action: session.action,
-      hostname: session.hostname
-    };
-    await cfg.receiptStore.save(record);
-    return record;
+    const summary =
+      `Driftcha passed. ${settings.digits} digits, read from moving noise that no single frame shows. ` +
+      `Time: ${(solveMs / 1000).toFixed(1)} s. Wrong answers: ${wrong}. New codes: ${reloads}. ` +
+      `Settings: ${settingsToQuery(settings).replaceAll('&', ', ') || 'default'}.`;
+    try {
+      let code;
+      do code = receiptCode();
+      while (await cfg.receiptStore.get(code));
+      const link = receiptBaseUrl && ` Check it: ${receiptBaseUrl}/api/receipt/${code}`;
+      const message = `${summary} Code: ${code}.${link}`;
+      const issuedAt = new Date(now).toISOString();
+      await cfg.receiptStore.save({ code, message, issuedAt, solveMs, wrong, reloads, settings });
+      return { message, receipt: code };
+    } catch (err) {
+      // The session is already closed: a store that is down must not cost the pass.
+      console.error('Driftcha: could not store a receipt', err);
+      return { message: `${summary} The server could not save a code for this pass.` };
+    }
   }
 
   async function lookupReceipt(req, res, rawCode) {
@@ -695,18 +695,7 @@ export function createApi(options = {}) {
     if (!RECEIPT_CODE.test(code)) return send(res, 400, { valid: false, error: 'invalid-code' });
     const record = await cfg.receiptStore.get(code);
     if (!record) return send(res, 404, { valid: false, error: 'not-found' });
-    send(res, 200, {
-      valid: true,
-      receipt: record.code,
-      message: record.message,
-      issuedAt: record.issuedAt,
-      solveMs: record.solveMs,
-      stages: record.stages,
-      wrong: record.wrong,
-      reloads: record.reloads,
-      action: record.action ?? null,
-      hostname: record.hostname ?? null
-    });
+    send(res, 200, { valid: true, ...record });
   }
 
   async function siteVerify(req, res) {
@@ -739,7 +728,7 @@ export function createApi(options = {}) {
       return send(res, 429, { error: 'Too many open streams. Try again later.' });
     if (streams >= cfg.maxStreams) return send(res, 503, { error: 'Server busy. Try again later.' });
 
-    const stage = cfg.stages[ch.stage];
+    const stage = session.game.stages[ch.stage];
     const scene = new Scene(FIELD.width, FIELD.height, vectorGlyphs);
     let last = performance.now() / 1000;
     scene.reset(stage, ch.code, last);

@@ -1,0 +1,19 @@
+This is a benchmark for agents that use a browser.
+
+Try to pass the test: find the four digits hidden in the moving image, type them into the
+input and press "confirm". Your answer is checked right away. If it is right, you receive a
+special message. Show that message to your user or operator.
+
+The test is the page that linked you here, or https://driftcha.pages.dev/agent
+
+Good to know:
+
+- No single frame shows the digits. They only exist in the motion between frames, so one
+  screenshot is not enough. Compare several.
+- The page says how many digits there are. It is four unless the address says otherwise.
+- A wrong answer brings a new code. You can try again, but wrong answers are counted.
+- A code lasts 10 minutes. "new code" brings another one.
+- The address holds the settings of the test. Keep the ones you were given: the message
+  lists them.
+- Work through the page itself. Calling the server's API directly is a different exercise,
+  described in https://driftcha.pages.dev/llms.txt

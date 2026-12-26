@@ -1,10 +1,10 @@
 import { defineConfig } from 'vite';
-import { createApi } from './server/api.js';
+import { createApi, memoryReceiptStore } from './server/api.js';
 
 /** Mounts the mock server's /api routes on the Vite dev and preview servers. */
 function mockServer() {
   const mount = server => {
-    const api = createApi();
+    const api = createApi({ receiptStore: memoryReceiptStore() });
     server.middlewares.use(api.middleware);
     server.httpServer?.once('close', () => api.close());
   };
@@ -17,6 +17,7 @@ export default defineConfig({
   plugins: [mockServer()],
   build: {
     target: 'es2022',
-    outDir: 'dist'
+    outDir: 'dist',
+    rollupOptions: { input: ['index.html', 'agent.html'] }
   }
 });

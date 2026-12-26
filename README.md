@@ -393,16 +393,16 @@ token.
 
 ### Endpoints
 
-| Method & path            | Body                                     | Response                                                                                                    |
-| ------------------------ | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `GET /api/health`        |                                          | `{ ok: true, mode: 'mock' }`                                                                                |
-| `POST /api/session`      | `{ replace?, action? }`                  | `{ session, stages, challenge }`                                                                            |
-| `DELETE /api/session`    | query: `session`                         | HTTP 204. Frees the session's slot; `destroy()` sends it.                                                   |
-| `GET /api/stream`        | query: `session`, `challenge`            | Binary frame stream (see [`src/core/codec.js`](src/core/codec.js))                                          |
-| `POST /api/verify`       | `{ session, challenge, answer, nonces }` | `{ result, challenge?, pow?, token?, expiresIn?, receipt?, message? }`                                      |
-| `POST /api/reload`       | `{ session, challenge, nonces, stage? }` | `{ result, challenge?, pow? }`                                                                              |
-| `POST /api/siteverify`   | `{ token, secret?, action?, hostname? }` | `{ success, challengeId?, issuedAt?, action?, hostname?, error? }`                                          |
-| `GET /api/receipt/:code` | `?code=` also accepted                   | `{ valid, receipt?, message?, issuedAt?, solveMs?, stages?, wrong?, reloads?, action?, hostname?, error? }` |
+| Method & path            | Body                                     | Response                                                                               |
+| ------------------------ | ---------------------------------------- | -------------------------------------------------------------------------------------- |
+| `GET /api/health`        |                                          | `{ ok: true, mode: 'mock' }`                                                           |
+| `POST /api/session`      | `{ replace?, action?, benchmark? }`      | `{ session, stages, challenge }`                                                       |
+| `DELETE /api/session`    | query: `session`                         | HTTP 204. Frees the session's slot; `destroy()` sends it.                              |
+| `GET /api/stream`        | query: `session`, `challenge`            | Binary frame stream (see [`src/core/codec.js`](src/core/codec.js))                     |
+| `POST /api/verify`       | `{ session, challenge, answer, nonces }` | `{ result, challenge?, pow?, token?, expiresIn?, receipt?, message? }`                 |
+| `POST /api/reload`       | `{ session, challenge, nonces, stage? }` | `{ result, challenge?, pow? }`                                                         |
+| `POST /api/siteverify`   | `{ token, secret?, action?, hostname? }` | `{ success, challengeId?, issuedAt?, action?, hostname?, error? }`                     |
+| `GET /api/receipt/:code` | `?code=` also accepted                   | `{ valid, code?, message?, issuedAt?, solveMs?, wrong?, reloads?, settings?, error? }` |
 
 `result` is one of `wrong`, `next`, `solved`, `reloaded`, `expired`, `rejected`
 (bad proof of work) or `early` (answer sent before the minimum solve time; it was not
@@ -418,6 +418,25 @@ out. Over a rate limit, `session`, `verify`, `reload` and `stream` answer HTTP 4
 
 The middleware reads the JSON body itself (at most 8 kB). Mounted after a body parser
 such as `express.json()`, it uses the `req.body` that parser left.
+
+### For agents
+
+[`/agent`](https://driftcha.pages.dev/agent) is a small benchmark for agents that drive a
+browser: one round, an input and a confirm button, without the widget's click and typing
+guards. "change the test" sets the number of digits, color, speed, dot life, noise,
+distortion and decoys. The address keeps them, so you can hand your agent an exact test:
+
+```
+https://driftcha.pages.dev/agent?mode=color&digits=6&noise=20
+```
+
+A right answer shows a message for the agent to pass on, with the time, wrong answers,
+settings and a code of its own. `GET /api/receipt/:code` tells whether the code is real. It
+proves that somebody passed that test on this server, not that an agent did it without help.
+[`instructions.txt`](public/instructions.txt) is written for the agent.
+
+The page opens its session with `benchmark` settings ([`src/benchmark.js`](src/benchmark.js)).
+Whoever opens such a session picks how hard it is, so it never gives a pass token.
 
 ### What the server enforces
 
@@ -463,8 +482,8 @@ such as `express.json()`, it uses the `req.body` that parser left.
 | `siteverifySecret` | none             | `siteverify` answers only callers that send this as `secret`.                                                                                                 |
 | `cors`             | off              | Other origins whose pages may use the widget: `'*'`, an origin, a list, or `origin => boolean`. Never applies to `siteverify`.                                |
 | `tokenStore`       | memory           | Remembers spent tokens. See [Several processes](#several-processes).                                                                                          |
-| `receiptStore`     | off              | Stores shareable, non-consuming pass receipts for bots/agents (`memoryReceiptStore()` or custom). Returned on `solved` only via API.                          |
-| `receiptBaseUrl`   | none             | Base URL prepended to `/api/receipt/:code` in receipt messages.                                                                                               |
+| `receiptStore`     | off              | Turns on benchmark sessions for the [agent page](#for-agents) and keeps their receipts: `memoryReceiptStore()`, or your own `{ save, get }`.                  |
+| `receiptBaseUrl`   | none             | Where the server is reached, for the link in the pass message.                                                                                                |
 | `clientIp`         | socket address   | `req => string`. Behind a reverse proxy, read its client-address header, or everyone shares one IP. IPv6 is counted per /64.                                  |
 
 `createApi()` throws a `RangeError` for settings that cannot work (no stages, `fps` or

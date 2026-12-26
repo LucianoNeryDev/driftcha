@@ -83,5 +83,6 @@ test('answers bad requests without failing', async () => {
   assert.equal((await raw('/%zz')).status, 400);
   assert.equal((await raw('/index.html%00.js')).status, 400);
   assert.equal((await raw('/index.html', 'POST')).status, 405);
+  assert.equal((await fetch(`${origin}/index`)).status, 200); // like static hosts: /page is page.html
   assert.equal((await fetch(`${origin}/`)).status, 200); // still up
 });
