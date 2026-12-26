@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for the report! For security vulnerabilities, please follow SECURITY.md instead.
+        Thanks for the report! For security vulnerabilities, please [report them privately](https://github.com/LucianoNeryDev/driftcha/security/advisories/new) instead.
   - type: textarea
     id: what
     attributes:
@@ -19,7 +19,7 @@ body:
       label: Steps to reproduce
       placeholder: |
         1. Run `npm run dev`
-        2. Switch to "Mock server"
+        2. Switch to "mock server"
         3. …
     validations:
       required: true

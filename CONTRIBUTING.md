@@ -1,19 +1,30 @@
 # Contributing to Driftcha
 
-Thanks for your interest! Bug reports, solver experiments, difficulty tuning,
-accessibility ideas and code are all welcome.
+Thanks for your interest! This is Luciano Nery's fork of
+[reverie-0606/driftcha](https://github.com/reverie-0606/driftcha); issues and pull requests
+about anything in this repository belong here, not there. Bug reports, solver experiments,
+difficulty tuning, accessibility ideas and code are all welcome.
 
 ## Getting started
 
 Requires Node.js 20.19 or newer.
 
 ```bash
+git clone https://github.com/LucianoNeryDev/driftcha.git
+cd driftcha
+git switch dev
 npm install
 npm run dev
 ```
 
 The dev server includes the mock API, and the demo page can switch between
-"Mock server" and "Browser only".
+"mock server" and "browser only". The agent page is at `/agent`.
+
+## Branches
+
+Work happens on `dev`; `main` is what the [live demo](https://driftcha.pages.dev) runs. Branch
+off `dev` and open your pull request against `dev`, on GitHub. The code also lives on
+[git.lucianonery.dev](https://git.lucianonery.dev/LucianoNeryDev/driftcha), and the two are kept in sync.
 
 ## Before opening a pull request
 
@@ -46,7 +57,8 @@ CI runs the same commands.
 
 ## Reporting security issues
 
-Please don't open public issues for vulnerabilities in mock-server mode. See
+Please don't open public issues for vulnerabilities in mock-server mode.
+[Report them privately](https://github.com/LucianoNeryDev/driftcha/security/advisories/new); see
 [SECURITY.md](SECURITY.md).
 
 ## License
