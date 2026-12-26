@@ -20,7 +20,7 @@ const PROBLEMS = {
   'already-used': 'This form was already sent.'
 };
 
-const captcha = createApi({ secret: process.env.DRIFTCHA_SECRET });
+const captcha = createApi({ secret: process.env.DRIFTCHA_SECRET, bindTokenToIp: true });
 const page = await readFile(new URL('./index.html', import.meta.url), 'utf8');
 // The widget's source files, under /driftcha/. Your bundler or a copy of dist/lib/ does this job.
 const widgetFiles = createStatic(fileURLToPath(new URL('../../src', import.meta.url)));
@@ -57,7 +57,10 @@ async function signUp(req, res) {
   }
 
   // The widget's word means nothing until the token has been checked here.
-  const check = await captcha.verifyToken(form.get('driftcha-token'), { action: 'sign-up' });
+  const check = await captcha.verifyToken(form.get('driftcha-token'), {
+    action: 'sign-up',
+    clientIp: req.socket.remoteAddress
+  });
   if (!check.success) {
     const notice = PROBLEMS[check.error] ?? 'Please complete the check below.';
     return render(res, 422, { notice, tone: 'error', email });

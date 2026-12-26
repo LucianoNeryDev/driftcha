@@ -192,12 +192,35 @@ test('replacing a session frees its slot', async () => {
   assert.equal(r.status, 404);
 });
 
-test('answers before the minimum solve time are refused unread', async () => {
-  const at = await serve({ minSolveTime: 400 });
+test('answers need elapsed time and streamed time across reconnects', async t => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  // End each HTTP stream after a known sequence of frame intervals.
+  let gaps, stream;
+  const at = await serve(
+    {
+      minSolveTime: 400,
+      fps: 20,
+      onFrame() {
+        if (gaps.length) now += gaps.shift();
+        else stream.end();
+      }
+    },
+    (req, res, run) => {
+      if (req.url.startsWith('/api/stream')) stream = res;
+      run(req, res);
+    }
+  );
   const { data: start } = await post('session', {}, { at });
   const { session } = start;
   let ch = start.challenge;
   const answer = answers.get(ch.id);
+  async function watch(...intervals) {
+    gaps = intervals;
+    const res = await fetch(`${at}/stream?session=${session}&challenge=${ch.id}`);
+    assert.equal(res.status, 200);
+    await res.arrayBuffer();
+  }
 
   // Nothing streamed yet: too early, however right the answer.
   let r = await post('verify', { session, challenge: ch.id, answer, nonces: prove(ch, 'verify') }, { at });
@@ -206,15 +229,18 @@ test('answers before the minimum solve time are refused unread', async () => {
   assert.equal(r.data.pow.bits, ch.pow.bits); // no penalty
   ch.pow = r.data.pow;
 
-  // Streamed, but answered straight away: still too early.
-  await readOneFrame(session, ch, at);
-  const shown = Date.now();
+  // One frame and a long disconnect earn no credit. A stall earns at most
+  // two frame periods (100 ms), even after the 400 ms wall-clock minimum.
+  await watch();
+  now += 400;
+  await watch(500);
   r = await post('verify', { session, challenge: ch.id, answer, nonces: prove(ch, 'verify') }, { at });
   assert.equal(r.data.result, 'early');
+  assert.notEqual(r.data.pow.verify, ch.pow.verify);
   ch.pow = r.data.pow;
 
-  // The challenge was never burned: after the wait the same answer passes.
-  await sleep(400 - (Date.now() - shown) + 20);
+  // Reconnecting keeps the first 100 ms. Two more frame intervals reach 200 ms.
+  await watch(50, 50);
   r = await post('verify', { session, challenge: ch.id, answer, nonces: prove(ch, 'verify') }, { at });
   assert.equal(r.data.result, 'next');
 
@@ -222,6 +248,61 @@ test('answers before the minimum solve time are refused unread', async () => {
   ch = r.data.challenge;
   r = await post('reload', { session, challenge: ch.id, nonces: prove(ch, 'reload') }, { at });
   assert.equal(r.data.result, 'reloaded');
+
+  // A new challenge starts both clocks over. The wall-clock minimum still applies.
+  ch = r.data.challenge;
+  await watch(100, 100);
+  r = await post(
+    'verify',
+    { session, challenge: ch.id, answer: answers.get(ch.id), nonces: prove(ch, 'verify') },
+    { at }
+  );
+  assert.equal(r.data.result, 'early');
+});
+
+test('an idle session expires on use and releases capacity before the sweep', async t => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const at = await serve({ ...oneRound, sessionTtl: 500, maxSessions: 1 });
+  const { data: start } = await post('session', {}, { at });
+  now += 500;
+  const ch = start.challenge;
+  const r = await post(
+    'verify',
+    { session: start.session, challenge: ch.id, answer: answers.get(ch.id), nonces: prove(ch, 'verify') },
+    { at }
+  );
+  assert.equal(r.status, 404);
+
+  const { data } = await post('session', {}, { at });
+  now += 500;
+  const stream = await fetch(`${at}/stream?session=${data.session}&challenge=${data.challenge.id}`);
+  assert.equal(stream.status, 410);
+  await stream.body.cancel();
+
+  assert.equal((await post('session', {}, { at })).status, 200);
+  now += 500;
+  assert.equal((await post('session', {}, { at })).status, 200);
+});
+
+test('an open frame stream stops when the session expires', async t => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  let frames = 0;
+  const at = await serve({
+    ...oneRound,
+    sessionTtl: 500,
+    challengeTtl: 1000,
+    onFrame() {
+      frames++;
+      now += 500;
+    }
+  });
+  const { data } = await post('session', {}, { at });
+  const res = await fetch(`${at}/stream?session=${data.session}&challenge=${data.challenge.id}`);
+  assert.equal(res.status, 200);
+  await res.arrayBuffer();
+  assert.equal(frames, 1);
 });
 
 test('sessions and attempts are rate limited per IP', async () => {
@@ -318,11 +399,13 @@ test('a stale challenge id does not hand out a new code', async () => {
   assert.equal(r.data.result, 'next');
 });
 
-test('an expired challenge is replaced', async () => {
+test('a challenge is replaced at its expiry time', async t => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
   const at = await serve({ minSolveTime: 0, challengeTtl: 60 });
   const { data: start } = await post('session', {}, { at });
   const ch = start.challenge;
-  await sleep(90);
+  now += 60;
   const r = await post(
     'verify',
     { session: start.session, challenge: ch.id, answer: answers.get(ch.id), nonces: prove(ch, 'verify') },
@@ -419,6 +502,11 @@ test('unusable settings are refused up front', () => {
     { pow: { count: 0 } },
     { minSolveTime: 10, challengeTtl: 5 },
     { rateLimit: { attempts: 0 } },
+    { rateLimit: { attempts: '2' } },
+    { maxWrongAnswers: 0 },
+    { maxWrongAnswers: 1.5 },
+    { bindSessionToIp: 'false' },
+    { bindTokenToIp: 1 },
     { maxStreamsPerIp: 0 },
     { siteverifySecret: '' },
     { tokenStore: {} },
@@ -433,6 +521,9 @@ test('unusable settings are refused up front', () => {
 test('clients are keyed per IPv4 address and per IPv6 /64', async () => {
   assert.equal(clientKey('203.0.113.7'), '203.0.113.7');
   assert.equal(clientKey('::ffff:203.0.113.7'), '203.0.113.7');
+  assert.equal(clientKey('::ffff:cb00:7107'), '203.0.113.7');
+  assert.equal(clientKey('0:0:0:0:0:FFFF:203.0.113.7'), '203.0.113.7');
+  assert.equal(clientKey('2001:db8::203.0.113.7'), '2001:db8:0:0::/64');
   assert.equal(clientKey('2001:db8:1:2:aaaa:bbbb:cccc:dddd'), '2001:db8:1:2::/64');
   assert.equal(clientKey('2001:db8:1:2::1'), '2001:db8:1:2::/64');
   assert.equal(clientKey('2001:0db8:0001:0002:0:0:0:9'), '2001:db8:1:2::/64');
@@ -536,6 +627,16 @@ test('siteverify can require a secret', async () => {
   }
   // None of those spent the token.
   assert.equal((await post('siteverify', { token, secret: 'hunter2' }, { at })).data.success, true);
+});
+
+test('a token is invalid at its expiry time', async t => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const at = await serve({ ...oneRound, tokenTtl: 500 });
+  const { token } = await solve(at);
+  now += 500;
+  const { data } = await post('siteverify', { token }, { at });
+  assert.deepEqual(data, { success: false, error: 'expired-token' });
 });
 
 test('tokens carry the action, the host name and their lifetime', async () => {
@@ -671,6 +772,16 @@ test('the standalone server reads its settings from the environment', () => {
   assert.equal(from(undefined), '10.0.0.1');
   assert.equal(optionsFromEnv({ DRIFTCHA_CORS: '*' }).cors, '*');
   createApi(options).close();
+  assert.deepEqual(
+    optionsFromEnv({
+      DRIFTCHA_BIND_SESSION_TO_IP: 'false',
+      DRIFTCHA_BIND_TOKEN_TO_IP: 'true',
+      DRIFTCHA_MAX_WRONG_ANSWERS: '3'
+    }),
+    { bindSessionToIp: false, bindTokenToIp: true, maxWrongAnswers: 3 }
+  );
+  assert.throws(() => optionsFromEnv({ DRIFTCHA_BIND_TOKEN_TO_IP: 'yes' }), RangeError);
+  assert.throws(() => createApi(optionsFromEnv({ DRIFTCHA_MAX_WRONG_ANSWERS: 'oops' })), RangeError);
 });
 
 test('rounds can be played in either order, and both are needed', async () => {
@@ -836,4 +947,136 @@ test('receipt lookups are rate limited per client', async () => {
   const limited = await fetch(`${at}/receipt/DRIFT-2345-6789`);
   assert.equal(limited.status, 429);
   assert.ok(limited.headers.get('retry-after'));
+});
+
+test('only the opening client can use, replace or close a session', async () => {
+  const at = await serve({ ...oneRound, clientIp: req => req.headers['x-test-ip'] });
+  const owner = { at, headers: { 'x-test-ip': '2001:db8:1:2::1' } };
+  const other = { at, headers: { 'x-test-ip': '2001:db8:1:3::1' } };
+  const {
+    data: { session, challenge: ch }
+  } = await post('session', {}, owner);
+  const body = { session, challenge: ch.id, nonces: prove(ch, 'verify'), answer: answers.get(ch.id) };
+  const url = `${at}/stream?session=${session}&challenge=${ch.id}`;
+  assert.equal((await fetch(url, { headers: other.headers })).status, 410);
+  assert.equal((await post('verify', body, other)).status, 404);
+  assert.equal((await post('reload', { ...body, nonces: prove(ch, 'reload') }, other)).status, 404);
+  assert.equal(
+    (await fetch(`${at}/session?session=${session}`, { method: 'DELETE', headers: other.headers })).status,
+    204
+  );
+  assert.equal((await post('session', { replace: session }, other)).status, 200);
+
+  // The original proof still works from another address in the owner's /64.
+  const headers = { 'x-test-ip': '2001:db8:1:2::abcd' };
+  const res = await fetch(url, { headers });
+  assert.equal(res.status, 200);
+  await res.body.cancel();
+  assert.equal((await post('verify', body, { at, headers })).data.result, 'solved');
+});
+
+test('session binding can be disabled for clients that change networks', async () => {
+  const at = await serve({ ...oneRound, bindSessionToIp: false, clientIp: req => req.headers['x-test-ip'] });
+  const {
+    data: { session, challenge: ch }
+  } = await post('session', {}, { at, headers: { 'x-test-ip': '192.0.2.1' } });
+  const body = { session, challenge: ch.id, nonces: prove(ch, 'verify'), answer: answers.get(ch.id) };
+  assert.equal(
+    (await post('verify', body, { at, headers: { 'x-test-ip': '192.0.2.2' } })).data.result,
+    'solved'
+  );
+});
+
+test('wrong answers exhaust one budget across rounds and keep the client penalty', async () => {
+  const at = await serve({ minSolveTime: 0, maxWrongAnswers: 2, maxSessions: 1 });
+  const { data: start } = await post('session', {}, { at });
+  const { session } = start;
+  let ch = start.challenge;
+  const verify = answer =>
+    post('verify', { session, challenge: ch.id, answer, nonces: prove(ch, 'verify') }, { at });
+  // An invalid proof does not spend a guess. A wrapped answer is never a match.
+  const rejected = await post('verify', { session, challenge: ch.id, nonces: [] }, { at });
+  ch.pow = rejected.data.pow;
+  const miss = await verify([answers.get(ch.id)]);
+  assert.equal(miss.data.result, 'wrong');
+  ch = miss.data.challenge;
+  const pass = await verify(answers.get(ch.id));
+  assert.equal(pass.data.result, 'next');
+  ch = pass.data.challenge;
+  const last = await verify(wrongAnswer(answers.get(ch.id)));
+  assert.equal(last.status, 404);
+  assert.equal(last.data.challenge, undefined);
+  assert.equal((await verify(answers.get(ch.id))).status, 404);
+  const fresh = await post('session', {}, { at });
+  assert.equal(fresh.status, 200);
+  assert.deepEqual(fresh.data.challenge.passed, []);
+  assert.equal(fresh.data.challenge.pow.bits, start.challenge.pow.bits + 4);
+});
+
+test('IP-bound passes require a matching backend address before spending, even on a different verifier', async () => {
+  const options = {
+    ...oneRound,
+    secret: 'test key',
+    tokenStore: memoryTokenStore(),
+    clientIp: () => '2001:db8:5::1'
+  };
+  const at = await serve({ ...options, bindTokenToIp: true });
+  const other = await serve(options);
+  const api = apis.get(Number(new URL(other).port));
+  const { token } = await solve(at);
+  const payload = value => JSON.parse(Buffer.from(value.split('.')[0], 'base64url'));
+  assert.ok(!JSON.stringify(payload(token)).includes('2001:db8'));
+  assert.notEqual(payload(token).client, payload((await solve(at)).token).client);
+  for (const clientIp of [undefined, '', null, ['2001:db8:5::1'], '2001:db8:6::1']) {
+    assert.equal((await post('siteverify', { token, clientIp }, { at })).data.error, 'client-mismatch');
+  }
+  assert.equal((await api.verifyToken(token)).error, 'client-mismatch');
+  const expected = { clientIp: '2001:db8:5::abcd' };
+  assert.equal((await api.verifyToken(token, expected)).success, true);
+  assert.equal((await post('siteverify', { token, ...expected }, { at })).data.error, 'already-used');
+  const plain = await solve(other);
+  assert.equal(
+    (await post('siteverify', { token: plain.token, ...expected }, { at })).data.error,
+    'client-mismatch'
+  );
+  assert.equal((await api.verifyToken(plain.token, expected)).error, 'client-mismatch');
+  assert.equal((await api.verifyToken(plain.token)).success, true);
+});
+
+test('penalties update outstanding proofs without burning another session’s challenge', async () => {
+  const at = await serve({ ...oneRound, maxWrongAnswers: Infinity });
+  const start = async () => (await post('session', {}, { at })).data;
+  const [first, second, third] = await Promise.all([start(), start(), start()]);
+  const attempt = async ({ session, challenge: ch }, action, answer = answers.get(ch.id)) =>
+    (await post(action, { session, challenge: ch.id, answer, nonces: prove(ch, action) }, { at })).data;
+  assert.equal((await attempt(first, 'verify', '0000')).result, 'wrong');
+  for (const [session, action] of [
+    [second, 'verify'],
+    [third, 'reload']
+  ]) {
+    const rejected = await attempt(session, action);
+    assert.equal(rejected.result, 'rejected');
+    assert.equal(rejected.pow.bits, session.challenge.pow.bits + 2);
+    session.challenge.pow = rejected.pow;
+    assert.equal((await attempt(session, action)).result, action === 'verify' ? 'solved' : 'reloaded');
+  }
+});
+
+test('missing client identity fails closed when binding is enabled', async () => {
+  const at = await serve({ clientIp: () => undefined });
+  assert.equal((await post('session', {}, { at })).status, 400);
+});
+
+test('invalid proofs cannot keep a session alive', async t => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const at = await serve({ ...oneRound, sessionTtl: 1000 });
+  const {
+    data: { session, challenge }
+  } = await post('session', {}, { at });
+  const attempt = () => post('verify', { session, challenge: challenge.id, nonces: [] }, { at });
+  now += 900;
+  assert.equal((await attempt()).data.result, 'rejected');
+  now += 100;
+  assert.equal((await attempt()).status, 404);
 });

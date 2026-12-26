@@ -27,7 +27,7 @@ import { readSettings, settingsToQuery, settingsToStage } from '../src/benchmark
  *   POST /api/reload     { session, challenge, nonces, stage? }
  *        -> { result: 'wrong' | 'next' | 'solved' | 'reloaded' | 'expired' | 'rejected' | 'early',
  *             challenge?, pow?, token?, expiresIn?, message?, receipt? }
- *   POST /api/siteverify { token, secret?, action?, hostname? }
+ *   POST /api/siteverify { token, secret?, action?, hostname?, clientIp? }
  *        -> { success, challengeId?, issuedAt?, action?, hostname?, error? }
  *   GET  /api/receipt/:code  (or /api/receipt?code=)
  *        -> { valid, code?, message?, issuedAt?, solveMs?, wrong?, reloads?, settings?, error? }
@@ -37,8 +37,8 @@ import { readSettings, settingsToQuery, settingsToStage } from '../src/benchmark
  * instead of a token: whoever opens the session picks how hard it is.
  *
  * Session, verify, reload and stream requests are rate limited per client (HTTP 429
- * with Retry-After), and an answer sent less than `minSolveTime` after the
- * challenge's first frame is refused unread with `result: 'early'`. A client is an
+ * with Retry-After). Answers need `minSolveTime` since the challenge's first frame
+ * and half that in streamed frames, or get `result: 'early'` unread. A client is an
  * IPv4 address or an IPv6 /64, since one IPv6 subscriber usually owns a whole /64.
  *
  * `middleware(req, res, next)` works with node:http, Connect, Express and Vite.
@@ -53,10 +53,12 @@ const DEFAULTS = {
   tokenTtl: 2 * 60_000,
   maxSessions: 1000,
   maxSessionsPerIp: 30,
+  maxWrongAnswers: 5,
+  bindSessionToIp: true,
+  bindTokenToIp: false,
   maxStreams: 64,
   maxStreamsPerIp: 16,
-  // Answers sent sooner than this (ms) after the challenge's first streamed frame are
-  // refused unread. People take about 8 s; it mainly slows bots down. 0 turns it off.
+  // Minimum ms since the first frame, at least half spent streaming. 0 disables both.
   minSolveTime: 4000,
   // Sliding-window limits per client: verify + reload requests, new sessions,
   // frame stream opens (each one builds a fresh noise scene, about 10 ms of CPU),
@@ -111,21 +113,26 @@ export function clientKey(address) {
   let ip = String(address ?? '').trim();
   const zone = ip.indexOf('%');
   if (zone >= 0) ip = ip.slice(0, zone);
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
-  if (mapped) ip = mapped[1];
   if (isIP(ip) !== 6) return ip || 'unknown';
 
-  // Expand `::` and keep the first four groups.
+  // Expand both spellings of IPv4-mapped addresses before taking an IPv6 prefix.
+  if (ip.includes('.')) {
+    const split = ip.lastIndexOf(':') + 1;
+    const [a, b, c, d] = ip.slice(split).split('.').map(Number);
+    ip = ip.slice(0, split) + (a * 256 + b).toString(16) + ':' + (c * 256 + d).toString(16);
+  }
   const [head, tail] = ip.split('::');
   const groups = head ? head.split(':') : [];
   if (tail !== undefined) {
     const rest = tail ? tail.split(':') : [];
-    // A trailing dotted quad stands for two groups.
-    const width = rest.length + (rest.at(-1)?.includes('.') ? 1 : 0);
-    while (groups.length + width < 8) groups.push('0');
+    while (groups.length + rest.length < 8) groups.push('0');
     groups.push(...rest);
   }
-  const prefix = groups.slice(0, 4).map(g => parseInt(g, 16).toString(16));
+  const words = groups.map(g => parseInt(g, 16));
+  if (words[5] === 0xffff && words.slice(0, 5).every(n => n === 0)) {
+    return [words[6] >> 8, words[6] & 255, words[7] >> 8, words[7] & 255].join('.');
+  }
+  const prefix = words.slice(0, 4).map(n => n.toString(16));
   return `${prefix.join(':')}::/64`;
 }
 
@@ -147,7 +154,7 @@ export function memoryTokenStore() {
       const now = Date.now();
       if (now - sweptAt > 30_000) {
         sweptAt = now;
-        for (const [key, exp] of used) if (now > exp) used.delete(key);
+        for (const [key, exp] of used) if (now >= exp) used.delete(key);
       }
       if (used.has(id)) return false;
       used.set(id, expiresAt);
@@ -229,6 +236,14 @@ function validate(cfg) {
   if (!(Number.isFinite(cfg.minSolveTime) && cfg.minSolveTime >= 0)) fail('minSolveTime must be >= 0');
   if (cfg.minSolveTime >= cfg.challengeTtl) fail('minSolveTime must be shorter than challengeTtl');
   if (typeof cfg.clientIp !== 'function') fail('clientIp must be a function');
+  for (const name of ['bindSessionToIp', 'bindTokenToIp']) {
+    if (typeof cfg[name] !== 'boolean') fail(`${name} must be a boolean`);
+  }
+  if (
+    cfg.maxWrongAnswers !== Infinity &&
+    !(Number.isSafeInteger(cfg.maxWrongAnswers) && cfg.maxWrongAnswers > 0)
+  )
+    fail('maxWrongAnswers must be a positive integer or Infinity');
   // An empty string is most likely an environment variable that did not arrive.
   const { siteverifySecret, tokenStore, receiptStore, receiptBaseUrl } = cfg;
   if (siteverifySecret !== undefined && (typeof siteverifySecret !== 'string' || !siteverifySecret))
@@ -246,7 +261,8 @@ function validate(cfg) {
   const { rateLimit } = cfg;
   if (!(Number.isFinite(rateLimit.window) && rateLimit.window > 0)) fail('rateLimit.window must be positive');
   for (const name of ['attempts', 'sessions', 'streams', 'receipts']) {
-    if (!(rateLimit[name] >= 1)) fail(`rateLimit.${name} must be >= 1 (Infinity disables it)`);
+    if (rateLimit[name] !== Infinity && !(Number.isSafeInteger(rateLimit[name]) && rateLimit[name] >= 1))
+      fail(`rateLimit.${name} must be a positive integer (Infinity disables it)`);
   }
 }
 
@@ -412,7 +428,7 @@ export function createApi(options = {}) {
     // A round that was left for another one still has its code, and no more time than it had.
     let round = session.parked.get(stage);
     session.parked.delete(stage);
-    if (!round || Date.now() > round.expires) {
+    if (!round || Date.now() >= round.expires) {
       round = { code: secureCode(session.game.length), expires: Date.now() + session.game.ttl };
     }
     const ch = {
@@ -423,7 +439,8 @@ export function createApi(options = {}) {
       code: round.code,
       expires: round.expires,
       retiredAt: 0,
-      shownAt: 0, // when the first frame was streamed
+      shownAt: null, // when the first frame was streamed
+      streamedMs: 0, // cumulative across reconnects to this challenge
       pow: null,
       stream: null
     };
@@ -453,6 +470,12 @@ export function createApi(options = {}) {
 
   // ---------------------------------------------------------------- tokens
 
+  // Tokens are readable by the browser. Keep the address out of the payload
+  // and use the unique token id so two passes have unrelated tags.
+  function clientTag(id, ip) {
+    return createHmac('sha256', secret).update(`client:${id}:${ip}`).digest('base64url');
+  }
+
   function signToken(payload) {
     const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
     const sig = createHmac('sha256', secret).update(body).digest('base64url');
@@ -477,19 +500,24 @@ export function createApi(options = {}) {
   }
 
   /**
-   * Checks a pass token and spends it. `expected` can name the action and the host name
-   * the token has to be for; a token that fails that check is not spent.
+   * Checks a pass token and spends it only after its action, host name and any
+   * required client address have been checked.
    */
   async function verifyToken(token, expected = {}) {
     const no = error => ({ success: false, error });
     const data = readToken(token);
     if (!data) return no('invalid-token');
-    if (Date.now() > data.exp) return no('expired-token');
+    if (Date.now() >= data.exp) return no('expired-token');
     const action = data.act ?? null;
     const hostname = data.host ?? null;
-    const { action: wantAction, hostname: wantHost } = expected ?? {};
+    const { action: wantAction, hostname: wantHost, clientIp } = expected ?? {};
     if (wantAction !== undefined && wantAction !== action) return no('action-mismatch');
     if (wantHost !== undefined && wantHost !== hostname) return no('hostname-mismatch');
+    // A bound token stays bound even if another verifier has different defaults.
+    if (cfg.bindTokenToIp || data.client !== undefined || clientIp !== undefined) {
+      const ip = typeof clientIp === 'string' ? clientKey(clientIp) : 'unknown';
+      if (ip === 'unknown' || !sameSecret(data.client, clientTag(data.jti, ip))) return no('client-mismatch');
+    }
     if (!(await tokenStore.claim(data.jti, data.exp))) return no('already-used');
     return {
       success: true,
@@ -518,11 +546,17 @@ export function createApi(options = {}) {
       game = { stages, length: settings.digits, ttl: BENCHMARK_TTL, settings };
     }
 
-    const previous = sessions.get(String(body.replace ?? ''));
+    if ((cfg.bindSessionToIp || cfg.bindTokenToIp) && ip === 'unknown')
+      return send(res, 400, { error: 'Client address required.' });
+    const previous = sessions.get(body.replace);
     if (previous && previous.ip === ip) dropSession(previous);
 
+    const now = Date.now();
     let perIp = 0;
-    for (const s of sessions.values()) if (s.ip === ip) perIp++;
+    for (const s of sessions.values()) {
+      if (sessionExpired(s, now)) dropSession(s);
+      else if (s.ip === ip) perIp++;
+    }
     if (perIp >= cfg.maxSessionsPerIp)
       return send(res, 429, { error: 'Too many sessions. Try again later.' });
     if (sessions.size >= cfg.maxSessions) return send(res, 503, { error: 'Server busy. Try again later.' });
@@ -530,7 +564,6 @@ export function createApi(options = {}) {
     // The visitor left before the answer: nobody would ever use or close this session.
     if (res.destroyed) return;
 
-    const now = Date.now();
     const session = {
       id: secureHex(16),
       ip,
@@ -543,7 +576,7 @@ export function createApi(options = {}) {
       challenge: null,
       touched: now,
       createdAt: now,
-      firstFrameAt: 0,
+      firstFrameAt: null,
       wrong: 0,
       reloads: 0
     };
@@ -562,23 +595,22 @@ export function createApi(options = {}) {
   }
 
   /**
-   * Frees a session's slot when its widget goes away. Knowing the id is enough: it is
-   * random and only its owner got it. Rate limits and penalties are kept per client, so
-   * closing a session doesn't reset them. Unknown ids get the same answer.
+   * Frees a session's slot without resetting rate limits or penalties.
+   * Unknown ids and requests from other clients get the same answer.
    */
-  function closeSession(res, url) {
-    const session = sessions.get(url.searchParams.get('session') ?? '');
+  function closeSession(req, res, url) {
+    const session = liveSession(url.searchParams.get('session'), clientOf(req));
     if (session) dropSession(session);
     res.writeHead(204, { 'Cache-Control': 'no-store' }).end();
   }
 
   async function act(action, req, res) {
-    const wait = hit(client(clientOf(req)).attempts, cfg.rateLimit.attempts);
+    const ip = clientOf(req);
+    const wait = hit(client(ip).attempts, cfg.rateLimit.attempts);
     if (wait) return tooMany(res, wait);
     const body = await readJson(req);
-    const session = sessions.get(String(body.session ?? ''));
+    const session = liveSession(body.session, ip);
     if (!session) return send(res, 404, { error: 'Session expired. Start again.' });
-    session.touched = Date.now();
 
     // A reload may move to another round, as long as that one is still to be read.
     const stage = action === 'reload' ? (body.stage ?? session.stage) : session.stage;
@@ -586,7 +618,7 @@ export function createApi(options = {}) {
     const playable = Number.isInteger(stage) && !!stages[stage] && !session.passed.has(stage);
 
     const ch = session.challenge;
-    if (!ch || Date.now() > ch.expires) {
+    if (!ch || Date.now() >= ch.expires) {
       return send(res, 200, {
         result: 'expired',
         challenge: publicChallenge(newChallenge(session, playable ? stage : session.stage))
@@ -601,11 +633,17 @@ export function createApi(options = {}) {
 
     if (!playable) return send(res, 400, { error: 'invalid stage' });
 
-    if (!checkPow(ch.pow[action], ch.pow.bits, ch.pow.count, body.nonces)) {
+    // A penalty in another tab also applies to work issued before that penalty.
+    if (
+      ch.pow.bits < powBits(session.ip) ||
+      !checkPow(ch.pow[action], ch.pow.bits, ch.pow.count, body.nonces)
+    ) {
       // Each prefix is single-use: hand out new ones for the next attempt.
       return send(res, 200, { result: 'rejected', pow: issuePow(session) });
     }
 
+    // Stale requests and invalid proofs cannot keep a session alive.
+    session.touched = Date.now();
     if (action === 'reload') {
       // Changing rounds keeps this one's code for later. It can't be used to fish for an
       // easier code, so unlike a new code it doesn't raise the difficulty.
@@ -619,15 +657,19 @@ export function createApi(options = {}) {
       });
     }
 
-    // Too soon after the first frame (or no frame streamed at all): refuse without
-    // reading the answer, so the challenge stays live and nothing is learned.
-    if (cfg.minSolveTime > 0 && (!ch.shownAt || Date.now() - ch.shownAt < cfg.minSolveTime)) {
+    // Refuse unread. Waiting offline after one frame doesn't count as streaming.
+    const min = cfg.minSolveTime;
+    if (min > 0 && (ch.shownAt === null || Date.now() - ch.shownAt < min || ch.streamedMs < min / 2)) {
       return send(res, 200, { result: 'early', pow: issuePow(session) });
     }
 
-    if (String(body.answer ?? '') !== ch.code) {
+    if (body.answer !== ch.code && !(Number.isSafeInteger(body.answer) && String(body.answer) === ch.code)) {
       session.wrong++;
       penalize(session.ip, cfg.pow.bitsPerWrong);
+      if (session.wrong >= cfg.maxWrongAnswers) {
+        dropSession(session);
+        return send(res, 404, { error: 'Session expired. Start again.' });
+      }
       return send(res, 200, {
         result: 'wrong',
         challenge: publicChallenge(newChallenge(session, session.stage))
@@ -648,8 +690,10 @@ export function createApi(options = {}) {
     const now = Date.now();
     if (session.game.settings)
       return send(res, 200, { result: 'solved', ...(await passBenchmark(session, now)) });
+    const jti = secureHex(16);
     const token = signToken({
-      jti: secureHex(8),
+      jti,
+      client: cfg.bindTokenToIp ? clientTag(jti, session.ip) : undefined,
       sid: session.id,
       cid: ch.id,
       act: session.action ?? undefined,
@@ -664,7 +708,7 @@ export function createApi(options = {}) {
   async function passBenchmark(session, now) {
     const { settings } = session.game;
     const { wrong, reloads } = session;
-    const solveMs = Math.max(0, now - (session.firstFrameAt || session.createdAt));
+    const solveMs = Math.max(0, now - (session.firstFrameAt ?? session.createdAt));
     const summary =
       `Driftcha passed. ${settings.digits} digits, read from moving noise that no single frame shows. ` +
       `Time: ${(solveMs / 1000).toFixed(1)} s. Wrong answers: ${wrong}. New codes: ${reloads}. ` +
@@ -707,19 +751,21 @@ export function createApi(options = {}) {
       200,
       await verifyToken(body.token, {
         action: body.action ?? undefined,
-        hostname: body.hostname ?? undefined
+        hostname: body.hostname ?? undefined,
+        clientIp: body.clientIp
       })
     );
   }
 
   function stream(req, res, url) {
-    const session = sessions.get(url.searchParams.get('session') ?? '');
+    const ip = clientOf(req);
+    const session = liveSession(url.searchParams.get('session') ?? '', ip);
     const ch = session?.challenge;
-    if (!ch || ch.retiredAt || ch.id !== url.searchParams.get('challenge') || Date.now() > ch.expires) {
+    if (!ch || ch.retiredAt || ch.id !== url.searchParams.get('challenge') || Date.now() >= ch.expires) {
       return send(res, 410, { error: 'challenge expired' });
     }
     // Every open builds a new scene, so opens are limited like the other requests.
-    const viewer = client(clientOf(req));
+    const viewer = client(ip);
     const wait = hit(viewer.streams, cfg.rateLimit.streams);
     if (wait) return tooMany(res, wait);
     ch.stream?.stop(); // one viewer per challenge
@@ -745,6 +791,8 @@ export function createApi(options = {}) {
     let open = true;
     let blocked = false;
     let sent = 0;
+    let lastFrameAt = null;
+    const frameMs = 1000 / cfg.fps;
     const stop = () => {
       if (!open) return;
       open = false;
@@ -759,15 +807,23 @@ export function createApi(options = {}) {
 
     const tick = () => {
       const now = Date.now();
-      if (now > ch.expires || (ch.retiredAt && now - ch.retiredAt > RETIRE_GRACE)) return stop();
+      if (sessionExpired(session, now)) {
+        dropSession(session);
+        return stop();
+      }
+      if (now >= ch.expires || (ch.retiredAt && now - ch.retiredAt > RETIRE_GRACE)) return stop();
       const t = performance.now() / 1000;
       scene.step(Math.min(t - last, 0.1), t);
       last = t;
       if (blocked) return; // slow client: keep time moving, drop frames
       scene.render(t);
-      ch.shownAt ||= now;
-      session.firstFrameAt ||= now;
       const flushed = res.write(encodeFrame(scene.pixels, stage.color));
+      ch.shownAt ??= now;
+      session.firstFrameAt ??= now;
+      // Only count intervals within this connection. Allow jitter, but cap the
+      // credit for stalls (including backpressure) at two frame periods.
+      if (lastFrameAt !== null) ch.streamedMs += Math.max(0, Math.min(now - lastFrameAt, 2 * frameMs));
+      lastFrameAt = now;
       cfg.onFrame?.({ challenge: ch.id, index: sent++, owner: scene.owner });
       if (!flushed) {
         blocked = true;
@@ -784,7 +840,7 @@ export function createApi(options = {}) {
         console.error('[driftcha]', err);
         stop();
       }
-    }, 1000 / cfg.fps);
+    }, frameMs);
 
     // Only the response says when the viewer is gone. The request's own `close`
     // fires as soon as its (empty) body has been read, which a body parser or a
@@ -794,6 +850,17 @@ export function createApi(options = {}) {
 
   // ---------------------------------------------------------------- housekeeping
 
+  function sessionExpired(session, now) {
+    return now - session.touched >= cfg.sessionTtl;
+  }
+
+  function liveSession(id, ip) {
+    const session = sessions.get(id);
+    if (!session || (cfg.bindSessionToIp && session.ip !== ip)) return;
+    if (!sessionExpired(session, Date.now())) return session;
+    dropSession(session);
+  }
+
   function dropSession(session) {
     session.challenge?.stream?.stop();
     sessions.delete(session.id);
@@ -802,7 +869,7 @@ export function createApi(options = {}) {
   function sweep() {
     const now = Date.now();
     for (const session of sessions.values()) {
-      if (now - session.touched > cfg.sessionTtl) dropSession(session);
+      if (sessionExpired(session, now)) dropSession(session);
     }
     const idle = Math.max(cfg.rateLimit.window, cfg.pow.penaltyWindow);
     for (const [ip, c] of clients) {
@@ -864,7 +931,7 @@ export function createApi(options = {}) {
       if (req.method === 'GET' && route === 'receipt') {
         return await lookupReceipt(req, res, routeArg ?? url.searchParams.get('code'));
       }
-      if (req.method === 'DELETE' && route === 'session') return closeSession(res, url);
+      if (req.method === 'DELETE' && route === 'session') return closeSession(req, res, url);
       if (req.method !== 'POST') return send(res, 405, { error: 'method not allowed' });
       switch (route) {
         case 'session':

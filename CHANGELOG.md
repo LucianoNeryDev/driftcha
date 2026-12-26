@@ -22,6 +22,15 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The mock server now requires at least two seconds of streaming during the default
+  four-second wait. Reconnects retain streamed time. Session, challenge and token
+  deadlines are enforced at expiry, and invalid proofs no longer renew a session.
+- Sessions default to the opening IPv4 address or IPv6 /64 and end after five wrong
+  answers across rounds. Configure `bindSessionToIp` and `maxWrongAnswers` to change
+  these defaults. Proof-of-work penalties also apply to outstanding challenges.
+- Enable `bindTokenToIp` to require the submitter's `clientIp` at token verification.
+  The example form uses this check. A mismatch leaves the token unspent.
+
 - The rounds can be played in either order: the round markers in the widget's header are
   buttons now. Both rounds are still needed for a pass. A round left for the other one
   keeps its code, so switching costs a proof of work but no extra difficulty.

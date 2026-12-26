@@ -7,6 +7,9 @@
 //                              127.0.0.1 keeps it to this machine)
 // DRIFTCHA_SECRET              fixed HMAC key for pass tokens (random per process otherwise)
 // DRIFTCHA_SITEVERIFY_SECRET   callers of /api/siteverify must send this as `secret`
+// DRIFTCHA_BIND_SESSION_TO_IP  require the opening client's address (default true)
+// DRIFTCHA_BIND_TOKEN_TO_IP    require clientIp at siteverify (default false)
+// DRIFTCHA_MAX_WRONG_ANSWERS   misses before the session ends (default 5, Infinity disables)
 // DRIFTCHA_CORS                other origins that may use the widget endpoints, comma
 //                              separated (https://a.example,https://b.example), or *
 // DRIFTCHA_CLIENT_IP_HEADER    behind a reverse proxy: the header it puts the client

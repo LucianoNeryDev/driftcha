@@ -232,3 +232,17 @@ test('plays a benchmark round and passes its message on', async () => {
   assert.ok(outcome.message.includes(outcome.receipt));
   backend.dispose();
 });
+
+test('exhausting the wrong-answer budget restarts the widget at round one', async () => {
+  const { endpoint, state } = await serve({ maxWrongAnswers: 1 });
+  const backend = createServerBackend({ endpoint });
+  const first = await backend.start();
+  first.source.dispose();
+  const outcome = await backend.act('verify', { answer: '0000', nonces: prove(backend, 'verify') });
+  assert.equal(outcome.result, 'expired');
+  assert.equal(outcome.challenge.stageIndex, 0);
+  assert.deepEqual(outcome.challenge.passed, []);
+  assert.equal(state.sessions.length, 2);
+  outcome.challenge.source.dispose();
+  backend.dispose();
+});
