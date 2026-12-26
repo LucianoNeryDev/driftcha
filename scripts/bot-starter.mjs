@@ -40,20 +40,21 @@ async function watch(session, challenge, count) {
   const frames = [];
   let buf = Buffer.alloc(0);
   let startedAt = 0;
+  let streamProof = null;
   for await (const chunk of res.body) {
     startedAt ||= Date.now();
     buf = Buffer.concat([buf, chunk]);
     while (buf.length >= 4 && buf.length >= 4 + buf.readUInt32LE(0)) {
       const size = buf.readUInt32LE(0);
       const pixels = new Uint32Array(challenge.field.width * challenge.field.height);
-      decodeFrame(buf.subarray(4, 4 + size), pixels);
+      streamProof = decodeFrame(buf.subarray(4, 4 + size), pixels);
       frames.push(pixels);
       buf = buf.subarray(4 + size);
     }
     if (frames.length >= count) break;
   }
   abort.abort();
-  return { frames: frames.slice(0, count), startedAt };
+  return { frames: frames.slice(0, count), startedAt, streamProof };
 }
 
 const { session, stages, challenge: first } = await post('session', {});
@@ -62,14 +63,14 @@ let result = 'next';
 
 while (result === 'next') {
   const stage = stages[challenge.stage];
-  const { frames, startedAt } = await watch(session, challenge, 3 * challenge.fps);
+  const { frames, startedAt, streamProof } = await watch(session, challenge, 3 * challenge.fps);
   const answer = readCode(frames, challenge);
   const { pow } = challenge;
   const nonces = await solvePow(pow.verify, pow.bits, pow.count);
   // Answers sent less than 4 s after the first frame are refused unread.
   await new Promise(done => setTimeout(done, Math.max(0, startedAt + 4500 - Date.now())));
 
-  const reply = await post('verify', { session, challenge: challenge.id, answer, nonces });
+  const reply = await post('verify', { session, challenge: challenge.id, answer, nonces, streamProof });
   console.log(`${stage.id}: saw ${frames.length} frames, answered ${answer} → ${reply.result}`);
   result = reply.result;
   challenge = reply.challenge;

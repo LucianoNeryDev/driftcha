@@ -64,7 +64,8 @@ export interface ApiOptions {
   /**
    * Minimum ms between a challenge's first streamed frame and an accepted answer.
    * At least half that time must be spent streaming, excluding reconnect gaps and
-   * counting at most two frame periods between writes. Earlier answers get
+   * counting at most two frame periods between writes. The widget returns the
+   * streamProof from a later frame. Early answers or missing proofs get
    * `result: 'early'` without being checked. Default 4000. 0 disables both checks.
    */
   minSolveTime?: number;

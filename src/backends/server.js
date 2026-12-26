@@ -23,6 +23,7 @@ class RemoteSource {
     this.width = field.width;
     this.height = field.height;
     this.pixels = new Uint32Array(field.width * field.height);
+    this.streamProof = null;
     this.fresh = false;
     this.ready = false;
     this.disposed = false;
@@ -54,6 +55,7 @@ class RemoteSource {
         if (!live()) return;
         if (done) return this.end();
         if (decoder.push(value, this.pixels)) {
+          this.streamProof ??= decoder.streamProof;
           this.fresh = true;
           if (!this.ready) {
             this.ready = true;
@@ -138,15 +140,16 @@ export function createServerBackend({ endpoint = '/api', action, suspendAfter = 
   }
 
   function adopt(challenge) {
-    current = challenge;
     const query = new URLSearchParams({ session, challenge: challenge.id });
+    const source = new RemoteSource(`${base}/stream?${query}`, challenge.field, suspendAfter);
+    current = { ...challenge, source };
     return {
       id: challenge.id,
       stageIndex: challenge.stage,
       stages,
       passed: challenge.passed,
       length: challenge.length,
-      source: new RemoteSource(`${base}/stream?${query}`, challenge.field, suspendAfter)
+      source
     };
   }
 
@@ -175,7 +178,8 @@ export function createServerBackend({ endpoint = '/api', action, suspendAfter = 
     async act(action, payload) {
       let data;
       try {
-        data = await call(action, { session, challenge: current?.id, ...payload });
+        const streamProof = action === 'verify' ? (current?.source.streamProof ?? undefined) : undefined;
+        data = await call(action, { session, challenge: current?.id, ...payload, streamProof });
       } catch (err) {
         if (err.status !== 404) throw err;
         // The server no longer knows the session (left idle too long, or the server

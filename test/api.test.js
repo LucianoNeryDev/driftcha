@@ -219,7 +219,10 @@ test('answers need elapsed time and streamed time across reconnects', async t =>
     gaps = intervals;
     const res = await fetch(`${at}/stream?session=${session}&challenge=${ch.id}`);
     assert.equal(res.status, 200);
-    await res.arrayBuffer();
+    const decoder = new FrameDecoder();
+    const pixels = new Uint32Array(ch.field.width * ch.field.height);
+    assert.ok(decoder.push(new Uint8Array(await res.arrayBuffer()), pixels));
+    return decoder.streamProof;
   }
 
   // Nothing streamed yet: too early, however right the answer.
@@ -231,17 +234,33 @@ test('answers need elapsed time and streamed time across reconnects', async t =>
 
   // One frame and a long disconnect earn no credit. A stall earns at most
   // two frame periods (100 ms), even after the 400 ms wall-clock minimum.
-  await watch();
+  assert.equal(await watch(), null);
   now += 400;
-  await watch(500);
+  assert.equal(await watch(500), null);
   r = await post('verify', { session, challenge: ch.id, answer, nonces: prove(ch, 'verify') }, { at });
   assert.equal(r.data.result, 'early');
   assert.notEqual(r.data.pow.verify, ch.pow.verify);
   ch.pow = r.data.pow;
 
   // Reconnecting keeps the first 100 ms. Two more frame intervals reach 200 ms.
-  await watch(50, 50);
-  r = await post('verify', { session, challenge: ch.id, answer, nonces: prove(ch, 'verify') }, { at });
+  const streamProof = await watch(50, 50);
+  assert.match(streamProof, /^[a-f0-9]{32}$/);
+  // A buffering proxy could receive these frames while the caller saw only one.
+  for (const proof of [undefined, 'wrong', [streamProof]]) {
+    r = await post(
+      'verify',
+      { session, challenge: ch.id, answer, streamProof: proof, nonces: prove(ch, 'verify') },
+      { at }
+    );
+    assert.equal(r.data.result, 'early');
+    ch.pow = r.data.pow;
+  }
+  assert.equal(await watch(), null, 'a new connection cannot collect the proof in its first frame');
+  r = await post(
+    'verify',
+    { session, challenge: ch.id, answer, streamProof, nonces: prove(ch, 'verify') },
+    { at }
+  );
   assert.equal(r.data.result, 'next');
 
   // Reloading is never held back.
@@ -251,13 +270,29 @@ test('answers need elapsed time and streamed time across reconnects', async t =>
 
   // A new challenge starts both clocks over. The wall-clock minimum still applies.
   ch = r.data.challenge;
-  await watch(100, 100);
-  r = await post(
-    'verify',
-    { session, challenge: ch.id, answer: answers.get(ch.id), nonces: prove(ch, 'verify') },
-    { at }
-  );
+  const nextProof = await watch(100, 100);
+  assert.match(nextProof, /^[a-f0-9]{32}$/);
+  assert.notEqual(nextProof, streamProof);
+  const retry = proof =>
+    post(
+      'verify',
+      {
+        session,
+        challenge: ch.id,
+        answer: answers.get(ch.id),
+        streamProof: proof,
+        nonces: prove(ch, 'verify')
+      },
+      { at }
+    );
+  r = await retry(nextProof);
   assert.equal(r.data.result, 'early');
+  ch.pow = r.data.pow;
+  now += 200;
+  r = await retry(streamProof);
+  assert.equal(r.data.result, 'early');
+  ch.pow = r.data.pow;
+  assert.equal((await retry(nextProof)).data.result, 'solved');
 });
 
 test('an idle session expires on use and releases capacity before the sweep', async t => {
