@@ -846,3 +846,15 @@ test('receipt lookup is rate limited per client', async () => {
   assert.equal(limited.status, 429);
   assert.ok(limited.headers.get('retry-after'));
 });
+
+test('a receipt store that is down does not cost the pass', async t => {
+  t.mock.method(console, 'error', () => {});
+  const receiptStore = {
+    get: () => null,
+    save: () => Promise.reject(new Error('disk full'))
+  };
+  const solved = await solve(await serve({ ...oneRound, receiptStore }));
+  assert.equal(typeof solved.token, 'string');
+  assert.equal(solved.receipt, undefined);
+  assert.equal(solved.message, undefined);
+});

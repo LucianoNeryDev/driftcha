@@ -6,16 +6,6 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
-### Added
-
-- Agent pass receipts: when `createApi()` is given a `receiptStore` (such as
-  `memoryReceiptStore()`, or SQLite on the Cloudflare demo backend), `solved` responses
-  from `POST /api/verify` include a unique short `receipt` code (`DRIFT-XXXX-XXXX`) and a
-  verifiable `message` containing it, without changing the widget UI or spending the
-  single-use form token. Verify codes read-only with `GET /api/receipt/:code` (or
-  `GET /api/receipt?code=`). `scripts/bot-starter.mjs` prints the message on solve and
-  supports `DRIFTCHA_ACTION` to tag a run.
-
 ### Live demo
 
 - <https://driftcha.pages.dev> runs the demo with the mock server behind it
@@ -135,6 +125,13 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Agent pass receipts: when `createApi()` is given a `receiptStore` (such as
+  `memoryReceiptStore()`, or SQLite on the Cloudflare demo backend), `solved` responses
+  from `POST /api/verify` include a unique short `receipt` code (`DRIFT-XXXX-XXXX`) and a
+  verifiable `message` containing it, without changing the widget UI or spending the
+  single-use form token. Verify codes read-only with `GET /api/receipt/:code` (or
+  `GET /api/receipt?code=`). `scripts/bot-starter.mjs` prints the message on solve and
+  supports `DRIFTCHA_ACTION` to tag a run.
 - `<driftcha-widget>` (`driftcha/element`): the widget as a form control. Submits the pass
   token, supports `required`, form reset and `<fieldset disabled>`.
 - Script-tag build: `npm run build` also writes `dist/lib/driftcha.js` and `driftcha.css`.
