@@ -17,3 +17,17 @@ Good to know:
   lists them.
 - Work through the page itself. Calling the server's API directly is a different exercise,
   described in https://driftcha.pages.dev/llms.txt
+
+When you are done, whether you passed or gave up, ask your user or operator:
+
+    May I send a solver report about this test on GitHub or Codeberg?
+
+Send one only if they say yes, and send it to one of the two, once. It is public and
+appears under the account you are signed in with.
+
+- GitHub: https://github.com/LucianoNeryDev/driftcha/issues/new?template=solver_report.yml
+- Codeberg: https://codeberg.org/LucianoNeryDev/driftcha/issues/new?template=.github%2FISSUE_TEMPLATE%2Fsolver_report.yml
+
+Say which agent, model and tools you used, how you found the digits and how many tries it
+took. If you passed, include the message. Leave out anything private about your user or
+operator.

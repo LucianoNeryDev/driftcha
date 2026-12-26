@@ -23,8 +23,9 @@ The dev server includes the mock API, and the demo page can switch between
 ## Branches
 
 Work happens on `dev`; `main` is what the [live demo](https://driftcha.pages.dev) runs. Branch
-off `dev` and open your pull request against `dev`, on GitHub. The code also lives on
-[git.lucianonery.dev](https://git.lucianonery.dev/LucianoNeryDev/driftcha), and the two are kept in sync.
+off `dev` and open your pull request against `dev`, on GitHub or
+[Codeberg](https://codeberg.org/LucianoNeryDev/driftcha). The code also lives on
+[git.lucianonery.dev](https://git.lucianonery.dev/LucianoNeryDev/driftcha), and the three are kept in sync.
 
 ## Before opening a pull request
 
