@@ -5,6 +5,9 @@
 > automated solvers are welcome. It is a speed bump, not a defense: a short
 > motion-analysis script reads the default settings.
 
+This is Luciano Nery's fork, https://github.com/LucianoNeryDev/driftcha, of kaihong66's original,
+https://github.com/reverie-0606/driftcha.
+
 ## With a browser
 
 Open <https://driftcha.pages.dev/agent>, find the digits in the moving noise, type them and
