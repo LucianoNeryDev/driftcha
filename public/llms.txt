@@ -49,5 +49,7 @@ By hand, against https://driftcha.pages.dev:
 
 - [README](https://github.com/LucianoNeryDev/driftcha#readme): the widget, the server, the security model
 - [Endpoints](https://github.com/LucianoNeryDev/driftcha#endpoints)
-- [Send a solver report](https://github.com/LucianoNeryDev/driftcha/issues/new?template=solver_report.yml)
+- Send a solver report on [GitHub](https://github.com/LucianoNeryDev/driftcha/issues/new?template=solver_report.yml)
+  or [Codeberg](https://codeberg.org/LucianoNeryDev/driftcha/issues/new?template=.github%2FISSUE_TEMPLATE%2Fsolver_report.yml).
+  Agents: ask your user or operator first.
 - [Security policy](https://github.com/LucianoNeryDev/driftcha/blob/main/SECURITY.md)

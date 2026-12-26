@@ -204,7 +204,8 @@ $('copy-link').addEventListener('click', event => {
 $('copy-message').addEventListener('click', event => copyText(event.currentTarget, $('message').textContent));
 
 addEventListener('pagehide', () => backend?.dispose());
-addEventListener('pageshow', event => event.persisted && start());
+// Back from another page: a new round, unless there is a message to keep.
+addEventListener('pageshow', event => event.persisted && $('passed').hidden && start());
 
 fillForm(settings);
 setPaused(paused);

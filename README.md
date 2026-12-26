@@ -108,7 +108,9 @@ node scripts/bot-starter.mjs    # no install needed
 The requests are listed under [Endpoints](#endpoints). The demo is one small shared
 server: at most 32 video streams at once and 4 per address, on top of the usual
 [rate limits](#what-the-server-enforces). Don't flood it. Read it? Please
-[send a solver report](https://github.com/LucianoNeryDev/driftcha/issues/new?template=solver_report.yml).
+send a solver report on
+[GitHub](https://github.com/LucianoNeryDev/driftcha/issues/new?template=solver_report.yml) or
+[Codeberg](https://codeberg.org/LucianoNeryDev/driftcha/issues/new?template=.github%2FISSUE_TEMPLATE%2Fsolver_report.yml).
 
 ## Quick start
 
@@ -462,7 +464,8 @@ https://driftcha.pages.dev/agent?mode=color&digits=6&noise=20
 A right answer shows a message for the agent to pass on, with the time, wrong answers,
 settings and a code of its own. `GET /api/receipt/:code` tells whether the code is real. It
 proves that somebody passed that test on this server, not that an agent did it without help.
-[`instructions.txt`](public/instructions.txt) is written for the agent.
+[`instructions.txt`](public/instructions.txt) is written for the agent. Both ask the agent to
+check with its user or operator before it sends a solver report on GitHub or Codeberg.
 
 The page opens its session with `benchmark` settings ([`src/benchmark.js`](src/benchmark.js)).
 Whoever opens such a session picks how hard it is, so it never gives a pass token.
