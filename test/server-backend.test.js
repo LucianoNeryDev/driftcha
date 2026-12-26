@@ -1,7 +1,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { createApi } from '../server/api.js';
+import { createApi, memoryReceiptStore } from '../server/api.js';
 import { createServerBackend } from '../src/backends/server.js';
 import { solvePowSync } from '../src/pow/pow.js';
 
@@ -214,5 +214,21 @@ test('switches rounds through the server', async () => {
   assert.equal(challenge.stageIndex, 0);
   assert.deepEqual(challenge.passed, [1]);
   challenge.source.dispose();
+  backend.dispose();
+});
+
+test('plays a benchmark round and passes its message on', async () => {
+  const { endpoint, answers } = await serve({ receiptStore: memoryReceiptStore() });
+  const backend = createServerBackend({ endpoint, benchmark: { digits: 5 } });
+  const challenge = await backend.start();
+  assert.equal(challenge.length, 5);
+  challenge.source.dispose();
+  const outcome = await backend.act('verify', {
+    answer: answers.get(challenge.id),
+    nonces: prove(backend, 'verify')
+  });
+  assert.equal(outcome.result, 'solved');
+  assert.equal(outcome.token, null);
+  assert.ok(outcome.message.includes(outcome.receipt));
   backend.dispose();
 });

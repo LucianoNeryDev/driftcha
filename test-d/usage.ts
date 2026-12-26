@@ -25,6 +25,7 @@ import {
 const stages: Stage[] = DEFAULT_STAGES.map(stage => ({ ...stage, decoys: 1 }));
 const local: Backend = createLocalBackend({ stages, length: 5, pow: { bits: 14 } });
 const remote: Backend = createServerBackend({ endpoint: '/api', action: 'login', suspendAfter: 5000 });
+createServerBackend({ benchmark: { mode: 'color', digits: 6 } });
 
 const widget: Driftcha = createDriftcha('#captcha', {
   backend: Math.random() > 0.5 ? local : remote,

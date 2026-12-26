@@ -1,0 +1,151 @@
+/* The agent page: one column, the test and nothing else. Loaded after demo.css. */
+
+.bench {
+  max-width: calc(560px + 2 * 20px);
+  margin: 0 auto;
+  padding: clamp(28px, 7vh, 72px) 20px 48px;
+}
+
+.bench [hidden] {
+  display: none;
+}
+
+.bench section > * + * {
+  margin-top: 20px;
+}
+
+.bench h1 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 26px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.bench h1 + p {
+  margin-top: 6px;
+}
+
+.bench h1:focus {
+  outline: 0; /* focused by script only, to be read out */
+}
+
+#answer label {
+  display: block;
+  margin-bottom: 6px;
+}
+
+.answer-row {
+  display: flex;
+  gap: 10px;
+}
+
+.bench #code {
+  flex: 1;
+  min-width: 0;
+  height: 52px;
+  padding: 0 16px;
+  border: 1px solid #767676;
+  border-radius: 0;
+  background: var(--raised);
+  color: var(--ink);
+  font-size: 22px;
+  letter-spacing: 0.3em;
+}
+
+.bench #code[aria-invalid='true'] {
+  border: 2px solid var(--ink);
+}
+
+#confirm {
+  padding-inline: 26px;
+  font-size: 16px;
+}
+
+.bench .actions .act {
+  min-height: 34px;
+}
+
+#status {
+  min-height: 1.75em;
+  margin-top: 10px;
+  color: var(--ink);
+}
+
+/* ---------------------------------------------------------------- settings */
+
+.bench summary {
+  width: fit-content;
+  padding: 4px 0;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+#settings-form {
+  display: grid;
+  gap: 18px;
+  padding-top: 14px;
+}
+
+.bench fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.bench legend {
+  padding: 0;
+}
+
+.bench input[type='radio'],
+.bench input[type='range'] {
+  accent-color: var(--ink);
+  cursor: pointer;
+}
+
+.bench input[type='radio'] {
+  margin: 0 6px 0 0;
+  vertical-align: -2px;
+}
+
+#sliders {
+  display: grid;
+  gap: 8px;
+}
+
+.slider {
+  display: grid;
+  grid-template-columns: 11ch minmax(0, 1fr) 9ch;
+  gap: 14px;
+  align-items: center;
+}
+
+.slider input {
+  width: 100%;
+  height: 28px;
+  margin: 0;
+}
+
+.slider output {
+  color: var(--ink);
+  text-align: right;
+}
+
+/* ---------------------------------------------------------------- passed */
+
+#message {
+  padding: 20px 22px;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 16px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.bench footer {
+  margin-top: 40px;
+  font-size: 13px;
+}

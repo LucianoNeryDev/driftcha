@@ -108,12 +108,14 @@ class RemoteSource {
 /**
  * Talks to a Driftcha server (see server/api.js). The server picks the code,
  * renders the noise and streams frames; the answer never reaches the page.
- * @param {{ endpoint?: string, action?: string, suspendAfter?: number }} [options] `endpoint`
+ * @param {{ endpoint?: string, action?: string, suspendAfter?: number, benchmark?: object }} [options] `endpoint`
  *   is the API base URL, default '/api'. `action` names what the check is for ('login',
  *   'comment', …); it is signed into the pass token. `suspendAfter` (ms, default 3000) is how long the
  *   frame stream stays open after the widget is hidden or scrolled out of view.
+ *   `benchmark` asks for a single round with these settings (see src/benchmark.js); a pass
+ *   then comes with a `message` and a `receipt` code, and without a token.
  */
-export function createServerBackend({ endpoint = '/api', action, suspendAfter = 3000 } = {}) {
+export function createServerBackend({ endpoint = '/api', action, suspendAfter = 3000, benchmark } = {}) {
   const base = endpoint.replace(/\/+$/, '');
   const abort = new AbortController();
   let session = '';
@@ -149,7 +151,7 @@ export function createServerBackend({ endpoint = '/api', action, suspendAfter = 
   }
 
   async function open() {
-    const data = await call('session', { replace: session || undefined, action });
+    const data = await call('session', { replace: session || undefined, action, benchmark });
     session = data.session;
     stages = data.stages;
     return adopt(data.challenge);
@@ -186,7 +188,9 @@ export function createServerBackend({ endpoint = '/api', action, suspendAfter = 
         result: data.result,
         challenge: data.challenge ? adopt(data.challenge) : null,
         token: data.token ?? null,
-        expiresIn: data.expiresIn ?? null
+        expiresIn: data.expiresIn ?? null,
+        message: data.message ?? null,
+        receipt: data.receipt ?? null
       };
     },
 

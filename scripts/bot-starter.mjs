@@ -3,14 +3,12 @@
 // only the hard part, readCode(), to you.
 //   node scripts/bot-starter.mjs                          against the public demo
 //   node scripts/bot-starter.mjs http://localhost:8787    against your own server
-//   DRIFTCHA_ACTION=my-tag node scripts/bot-starter.mjs   attach a tag to the receipt
 // The public demo is small and shared: stay within its rate limits.
 
 import { decodeFrame } from '../src/core/codec.js';
 import { solvePow } from '../src/pow/pow.js';
 
 const BASE = (process.argv[2] ?? 'https://driftcha.pages.dev').replace(/\/$/, '');
-const ACTION = process.env.DRIFTCHA_ACTION || undefined;
 
 /**
  * Yours to write. `frames` are consecutive frames, oldest first, each a
@@ -58,10 +56,9 @@ async function watch(session, challenge, count) {
   return { frames: frames.slice(0, count), startedAt };
 }
 
-const { session, stages, challenge: first } = await post('session', ACTION ? { action: ACTION } : {});
+const { session, stages, challenge: first } = await post('session', {});
 let challenge = first;
 let result = 'next';
-let reply = null;
 
 while (result === 'next') {
   const stage = stages[challenge.stage];
@@ -72,14 +69,12 @@ while (result === 'next') {
   // Answers sent less than 4 s after the first frame are refused unread.
   await new Promise(done => setTimeout(done, Math.max(0, startedAt + 4500 - Date.now())));
 
-  reply = await post('verify', { session, challenge: challenge.id, answer, nonces });
+  const reply = await post('verify', { session, challenge: challenge.id, answer, nonces });
   console.log(`${stage.id}: saw ${frames.length} frames, answered ${answer} → ${reply.result}`);
   result = reply.result;
   challenge = reply.challenge;
 }
 
-if (result === 'solved') {
-  console.log(reply.message ?? 'You read both rounds. Please send a solver report.');
-}
+if (result === 'solved') console.log('You read both rounds. Please send a solver report.');
 await fetch(`${BASE}/api/session?session=${session}`, { method: 'DELETE' });
 process.exit(0); // the proof-of-work worker would otherwise keep Node.js running

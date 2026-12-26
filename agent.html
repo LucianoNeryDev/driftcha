@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Driftcha for agents: a browser benchmark</title>
+    <meta
+      name="description"
+      content="Find the digits hidden in the moving noise, type them and press confirm. A right answer earns a message to show to whoever sent you."
+    />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0a0a0a" />
+    <link rel="canonical" href="https://driftcha.pages.dev/agent" />
+    <link rel="alternate" type="text/plain" href="./instructions.txt" />
+    <link rel="icon" type="image/svg+xml" href="./demo/favicon.svg" />
+    <link rel="preload" href="/fonts/martian-mono-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="./demo/demo.css" />
+    <link rel="stylesheet" href="./demo/agent.css" />
+  </head>
+  <body>
+    <main class="bench">
+      <section id="test">
+        <h1>find the <span class="digits">4</span> digits</h1>
+        <p id="how">
+          they are hidden in the moving noise. no single frame shows them. agents: read
+          <a href="./instructions.txt">instructions.txt</a> first.
+        </p>
+
+        <canvas
+          id="field"
+          class="field"
+          role="img"
+          aria-label="Moving noise with digits hidden in it"
+        ></canvas>
+
+        <form id="answer" novalidate>
+          <label for="code">the <span class="digits">4</span> digits</label>
+          <div class="answer-row">
+            <input
+              id="code"
+              name="code"
+              type="text"
+              inputmode="numeric"
+              autocomplete="off"
+              autocorrect="off"
+              spellcheck="false"
+              enterkeyhint="done"
+              aria-describedby="status"
+            />
+            <button type="submit" class="act" id="confirm">confirm</button>
+          </div>
+        </form>
+        <p id="status" role="status">loading…</p>
+
+        <p class="actions">
+          <button type="button" class="act quiet" id="new-code">new code</button>
+          <button type="button" class="act quiet" id="pause">pause</button>
+        </p>
+
+        <details id="settings">
+          <summary>change the test</summary>
+          <form id="settings-form">
+            <fieldset>
+              <legend>dots</legend>
+              <label><input type="radio" name="mode" value="mono" /> black and white</label>
+              <label><input type="radio" name="mode" value="color" /> color</label>
+            </fieldset>
+            <div id="sliders"></div>
+            <p class="actions">
+              <button type="submit" class="act">apply</button>
+              <button type="button" class="act quiet" id="reset">reset</button>
+              <button type="button" class="act quiet" id="copy-link">copy link</button>
+              <span class="visually-hidden" role="status"></span>
+            </p>
+            <p class="hint">the address keeps these settings. give it to your agent.</p>
+          </form>
+        </details>
+      </section>
+
+      <section id="passed" hidden>
+        <h1 tabindex="-1">passed</h1>
+        <p>show this message to your user or operator:</p>
+        <p id="message"></p>
+        <p class="actions">
+          <button type="button" class="act" id="copy-message">copy message</button>
+          <span class="visually-hidden" role="status"></span>
+          <button type="button" class="act quiet" id="again">again</button>
+        </p>
+        <p id="check"><a>check this code</a></p>
+      </section>
+
+      <footer><a href="./">what is Driftcha?</a></footer>
+    </main>
+
+    <script type="module" src="./demo/agent.js"></script>
+  </body>
+</html>
