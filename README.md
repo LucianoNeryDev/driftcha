@@ -40,6 +40,11 @@ input-integrity checks in front of every button press.
 > of stream. Treat it as a speed bump and one layer of defense, never the only one.
 > See the [security model](#security-model).
 
+This is [Luciano Nery](https://lucianonery.dev)'s fork of
+[reverie-0606/driftcha](https://github.com/reverie-0606/driftcha), created by
+[kaihong66](https://github.com/iisHong0w0). [About this fork](#about-this-fork) says what
+it changes.
+
 It runs in two modes:
 
 - **Mock server** (default when a server is reachable): the server picks the code,
@@ -51,6 +56,7 @@ It runs in two modes:
 
 ## Contents
 
+- [About this fork](#about-this-fork)
 - [Live demo](#live-demo)
 - [Quick start](#quick-start)
 - [Using the widget](#using-the-widget)
@@ -59,7 +65,30 @@ It runs in two modes:
 - [Security model](#security-model)
 - [Project layout](#project-layout)
 - [Development](#development)
-- [License](#license)
+- [License and credit](#license-and-credit)
+
+## About this fork
+
+The idea, the noise engine and the first widget and server are the original project's. This
+fork is developed on its own and adds, among other things:
+
+- a [live demo](#live-demo) with a real server, open to people and bots;
+- the [agent page](#for-agents), a benchmark for agents that drive a browser;
+- [`<driftcha-widget>`](#in-a-form), a form control, and a script-tag build;
+- five more [languages](#languages), a pause button, reduced-motion support and a link to
+  [another way through](#accessibility);
+- rounds in either order;
+- tokens that expire in the form, are tied to an action and a host name, and can be checked
+  with a shared secret;
+- [per-client limits](#what-the-server-enforces), stricter request checks and fixes from a
+  review of the whole code.
+
+[CHANGELOG.md](CHANGELOG.md) has the full list under _Unreleased_. Bugs and ideas about
+anything here belong in
+[this repository's issues](https://github.com/LucianoNeryDev/driftcha/issues), not the original's.
+
+It is maintained for our own needs. Issues and pull requests are welcome; there is no
+support commitment.
 
 ## Live demo
 
@@ -652,13 +681,17 @@ some people with low vision or motion sensitivity. Always offer an
 ```
 driftcha/
 ├── index.html              Demo page
+├── agent.html              Agent page: the browser benchmark at /agent
 ├── lab/                    Tuning lab: live settings + your own accuracy (dev server, /lab/)
 ├── demo/                   Demo scripts and styles, logo.svg, favicon.svg
-├── public/                 Served as is: llms.txt, share card, the demo's font
+├── public/                 Served as is: llms.txt, instructions.txt, share card, the demo's font
 ├── docs/                   README GIF, social preview image and its HTML source
 ├── cloudflare/             The live demo: Pages site, Worker and Durable Object
 ├── examples/form/          A sign-up form with its backend (`npm run example`)
-├── scripts/demo-gif.mjs    Renders the README GIF from the noise engine
+├── scripts/
+│   ├── bot-starter.mjs     Solver skeleton: the whole protocol except reading the digits
+│   ├── demo-gif.mjs        Renders the README GIF from the noise engine
+│   └── glyph-samples.mjs   Clean digit images for OCR tests
 ├── server/
 │   ├── api.js              Mock server: sessions, frame streaming, checks, tokens
 │   ├── api.d.ts            Its TypeScript declarations
@@ -673,6 +706,7 @@ driftcha/
 │   ├── driftcha.js         Widget: DOM, flow, PoW-protected buttons
 │   ├── driftcha.css        Widget styles (themable via --dc-* properties)
 │   ├── config.js           Field size, default stages, PoW defaults
+│   ├── benchmark.js        Settings of the agent page, shared with the server
 │   ├── validate.js         Settings checks shared by the backends
 │   ├── messages.js         UI strings
 │   ├── locales.js          Translations
@@ -747,9 +781,12 @@ _Settings → General → Social preview_; its source is `docs/social-preview.ht
 fields, form-associated custom elements, `beforeinput`, Pointer Events, streaming `fetch` and Web Workers. Where canvas
 filters are missing, the color grade falls back to a CSS filter on the canvas element.
 
-## License
+## License and credit
 
-[MIT](LICENSE); the demo page's typeface, Martian Mono, is under the
-[SIL Open Font License](public/fonts/OFL.txt). This repository is a fork of
-[reverie-0606/driftcha](https://github.com/reverie-0606/driftcha), where Driftcha was
-created by kaihong66; the copyright notice in `LICENSE` is unchanged.
+[MIT](LICENSE). Use it for anything; keep the copyright notices, and a link back is
+appreciated.
+
+Driftcha was created by [kaihong66](https://github.com/iisHong0w0) in
+[reverie-0606/driftcha](https://github.com/reverie-0606/driftcha). The original notice in
+`LICENSE` is kept, with one for this fork's changes below it. The demo's typeface, Martian
+Mono, is under the [SIL Open Font License](public/fonts/OFL.txt).

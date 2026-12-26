@@ -1,6 +1,9 @@
 # Changelog
 
-All notable changes to this project are documented here.
+All notable changes to [LucianoNeryDev/driftcha](https://github.com/LucianoNeryDev/driftcha) are documented
+here. Versions 0.1.0 and 0.2.0 are the original project's,
+[reverie-0606/driftcha](https://github.com/reverie-0606/driftcha); everything under
+_Unreleased_ is this fork's.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project uses [Semantic Versioning](https://semver.org/).
 
@@ -28,6 +31,18 @@ project uses [Semantic Versioning](https://semver.org/).
   wave warp. In testing, full distortion only tripped weak OCR engines (and simple
   post-processing undoes that), while strong OCR and vision-language models read it
   fine; it mostly made the digits harder for people.
+- For people whose system asks for reduced motion, the widget starts paused with a Play
+  button (`autoplay: true` restores the old behaviour).
+- The rate limit screen uses the widget's own strings (`tooMany`, `tryLater`), so it can be
+  translated, instead of the server's English text.
+- `npm run serve` also builds the script-tag files.
+- Mock server: one client IP can hold at most 16 frame streams at a time
+  (`maxStreamsPerIp`). It could take all 64 before.
+- The README, security policy, contributing guide, issue forms and package metadata describe
+  this repository (`LucianoNeryDev/driftcha`) and link the original author. `LICENSE` keeps the
+  original notice and adds one for this fork's changes.
+- README: corrected the proof-of-work times after wrong answers (about 2.5 s after two
+  and 40 s after four, measured; it said 1 s and 18 s).
 
 ### Security
 
@@ -107,21 +122,6 @@ project uses [Semantic Versioning](https://semver.org/).
   longer ends the process; static responses carry `X-Content-Type-Options: nosniff` and
   a content type for more file kinds; a port that is already taken gives a one-line
   error. `HOST` picks the interface to listen on.
-
-### Changed
-
-- For people whose system asks for reduced motion, the widget starts paused with a Play
-  button (`autoplay: true` restores the old behaviour).
-- The rate limit screen uses the widget's own strings (`tooMany`, `tryLater`), so it can be
-  translated, instead of the server's English text.
-- `npm run serve` also builds the script-tag files.
-- Mock server: one client IP can hold at most 16 frame streams at a time
-  (`maxStreamsPerIp`). It could take all 64 before.
-- Package metadata and README links point at this repository (`LucianoNeryDev/driftcha`); the
-  original author credit and the license notice are unchanged. The README no longer
-  links a hosted demo or a CI badge, because this fork publishes neither.
-- README: corrected the proof-of-work times after wrong answers (about 2.5 s after two
-  and 40 s after four, measured; it said 1 s and 18 s).
 
 ### Added
 

@@ -11,7 +11,10 @@
     "bot-detection"
   ],
   "license": "MIT",
-  "author": "kaihong66 (https://github.com/reverie-0606/driftcha)",
+  "author": "kaihong66 (https://github.com/iisHong0w0)",
+  "contributors": [
+    "Luciano Nery (https://lucianonery.dev)"
+  ],
   "homepage": "https://driftcha.pages.dev",
   "repository": {
     "type": "git",

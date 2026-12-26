@@ -5,14 +5,14 @@ stops a determined, well-funded attacker. Read the
 [security model](README.md#security-model) before relying on it, and treat it as one
 layer of defense, never the only one.
 
+This policy covers [LucianoNeryDev/driftcha](https://github.com/LucianoNeryDev/driftcha), a fork of
+[reverie-0606/driftcha](https://github.com/reverie-0606/driftcha), and its live demo.
+
 ## Supported versions
 
-Only the latest release receives fixes.
-
-| Version | Supported |
-| ------- | --------- |
-| 0.2.x   | Yes       |
-| < 0.2   | No        |
+This fork has no numbered releases yet. Fixes go to `main`, which is also what the live demo
+runs, so please check against the latest `main` first. Versions 0.1.0 and 0.2.0 in the
+changelog are the original project's and get no fixes here.
 
 ## What counts as a vulnerability
 
@@ -43,11 +43,12 @@ server on your own machine.
 
 ## How to report
 
-Use GitHub's **private vulnerability reporting**: open the repository's
-_Security_ tab and choose _Report a vulnerability_. Please include:
+[Report it privately on GitHub](https://github.com/LucianoNeryDev/driftcha/security/advisories/new)
+(_Security_ tab, _Report a vulnerability_). If you know that the original project
+has the flaw too, say so. Please include:
 
-- the version or commit,
-- the mode (mock server / browser only),
+- the commit,
+- the mode (mock server, browser only or the live demo),
 - steps to reproduce or a proof of concept,
 - the impact you expect.
 
