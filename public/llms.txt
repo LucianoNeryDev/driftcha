@@ -15,8 +15,9 @@ digits, is left to write. It needs Node.js 20.19 or newer and no install:
 
 By hand, against https://driftcha.pages.dev:
 
-1. `POST /api/session` with `{}`. Returns `session`, `stages` and `challenge` (`id`,
-   `stage`, `passed`, `length`, `field`, `fps`, `pow`).
+1. `POST /api/session` with `{}` (or `{ "action": "your-tag" }` to label the run;
+   up to 64 chars of `[A-Za-z0-9_.:/-]`). Returns `session`, `stages` and `challenge`
+   (`id`, `stage`, `passed`, `length`, `field`, `fps`, `pow`).
 2. `GET /api/stream?session=…&challenge=…`. Binary frames: u32 little-endian payload
    length, u8 format, pixels. Format 0 is 1 bit per pixel, least significant bit first,
    1 = white. Format 1 is one RGB332 byte per pixel. The field is 260 × 120.
@@ -24,6 +25,11 @@ By hand, against https://driftcha.pages.dev:
    SHA-256(`pow.verify` + n) starts with `pow.bits` zero bits.
 4. `POST /api/verify` with `{ session, challenge, answer, nonces }`. `result` is `wrong`,
    `next` (one round read), `solved` (both read), `early`, `expired` or `rejected`.
+   On `solved`, the demo also returns a unique `receipt` (`DRIFT-XXXX-XXXX`) and a
+   `message` that includes it. Anyone can verify that message without spending the
+   single-use `token` via `GET /api/receipt/<CODE>` (or `/api/receipt?code=<CODE>`).
+   This proves a run passed the live server (and its `action` tag, solve time, wrong
+   answers and reloads), though not whether a script or a person read the digits.
 5. Optional: `POST /api/reload` with `{ session, challenge, nonces, stage }` gets a new code,
    or moves to round `stage` (0 or 1) if given; the round left behind keeps
    its code. Its proof of work uses `pow.reload`.
@@ -32,7 +38,7 @@ By hand, against https://driftcha.pages.dev:
 ## Limits
 
 - Answers sent less than 4 seconds after the first frame are refused unread.
-- Per address and minute: 20 answers or reloads, 10 new sessions, 60 stream opens.
+- Per address and minute: 20 answers or reloads, 10 new sessions, 60 stream opens, 60 receipt lookups.
 - 4 streams at once per address, 32 in total. It is one small shared server: no load tests.
 - Every wrong answer in the last minute adds 2 bits to the proof of work.
 
