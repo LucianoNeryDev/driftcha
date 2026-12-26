@@ -8,6 +8,7 @@ body:
       label: Kind of report
       options:
         - Automated solver (computer vision, ML, …)
+        - Agent that drives a browser
         - Too hard for people
         - Too easy / readable from a single frame
     validations:
@@ -19,12 +20,13 @@ body:
       options:
         - Mock server
         - Browser only
+        - Agent page (/agent)
     validations:
       required: true
   - type: textarea
     id: details
     attributes:
       label: Details
-      description: Approach and success rate for solvers; which round and what made it hard for people.
+      description: Approach and success rate for solvers; agent, model, tools, tries and the pass message for agents; which round and what made it hard for people.
     validations:
       required: true

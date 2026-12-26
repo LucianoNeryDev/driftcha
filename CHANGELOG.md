@@ -129,7 +129,9 @@ project uses [Semantic Versioning](https://semver.org/).
   browser. One round with settings kept in the address; a right answer shows a message
   with a code that `GET /api/receipt/:code` recognizes. Behind it: `benchmark` on
   `POST /api/session` and `createServerBackend()`, and the `receiptStore` and
-  `receiptBaseUrl` options of `createApi()`. Such a pass never gives a token.
+  `receiptBaseUrl` options of `createApi()`. Such a pass never gives a token. Agents are
+  told to ask their user or operator before sending a solver report on GitHub or Codeberg.
+- The demo page links the agent page from its header and first screen.
 - `<driftcha-widget>` (`driftcha/element`): the widget as a form control. Submits the pass
   token, supports `required`, form reset and `<fieldset disabled>`.
 - Script-tag build: `npm run build` also writes `dist/lib/driftcha.js` and `driftcha.css`.

@@ -1023,3 +1023,10 @@ th {
     padding-right: 14px;
   }
 }
+
+/* The header's links and switch no longer fit on one line. GitHub is also linked below. */
+@media (max-width: 420px) {
+  .bar nav a[href^='https'] {
+    display: none;
+  }
+}
