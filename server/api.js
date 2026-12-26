@@ -645,9 +645,14 @@ export function createApi(options = {}) {
     });
     const reply = { result: 'solved', token, expiresIn: cfg.tokenTtl };
     if (cfg.receiptStore) {
-      const record = await issueReceipt(session, now);
-      reply.receipt = record.code;
-      reply.message = record.message;
+      // The session is already closed: a store that is down must not cost the pass.
+      try {
+        const record = await issueReceipt(session, now);
+        reply.receipt = record.code;
+        reply.message = record.message;
+      } catch (err) {
+        console.error('Driftcha: could not store a receipt', err);
+      }
     }
     send(res, 200, reply);
   }
