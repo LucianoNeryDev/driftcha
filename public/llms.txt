@@ -40,7 +40,9 @@ By hand, against https://driftcha.pages.dev:
 
 ## Limits
 
-- Answers sent less than 4 seconds after the first frame are refused unread.
+- Keep the same IPv4 address or IPv6 /64 throughout a session.
+- Answers require 4 seconds since the first frame and 2 seconds of streaming.
+- The fifth wrong answer ends the session (HTTP 404).
 - Per address and minute: 20 answers or reloads, 10 new sessions, 60 stream opens.
 - 4 streams at once per address, 32 in total. It is one small shared server: no load tests.
 - Every wrong answer in the last minute adds 2 bits to the proof of work.

@@ -59,6 +59,9 @@ const api = createApi({
   siteverifySecret: 'shared with the site backend',
   cors: ['https://example.com'],
   maxStreamsPerIp: 4,
+  maxWrongAnswers: 3,
+  bindSessionToIp: true,
+  bindTokenToIp: true,
   tokenStore: { claim: async (id, expiresAt) => id.length > 0 && expiresAt > Date.now() },
   receiptStore: receipts,
   receiptBaseUrl: 'https://driftcha.pages.dev',
@@ -70,9 +73,9 @@ const key: string = clientKey('2001:db8::1');
 console.log(key);
 const store: TokenStore = memoryTokenStore();
 console.log(store.claim('id', Date.now()));
-api.verifyToken('token', { action: 'login' }).then(result => {
+api.verifyToken('token', { action: 'login', clientIp: '192.0.2.1' }).then(result => {
   if (result.success) console.log(result.hostname?.length);
-  else console.log(result.error === 'action-mismatch');
+  else console.log(result.error === 'client-mismatch');
 });
 http.createServer((req, res) => api.middleware(req, res, () => res.end())).listen(8787);
 

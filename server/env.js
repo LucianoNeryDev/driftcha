@@ -8,6 +8,19 @@ export function optionsFromEnv(env) {
   if (env.DRIFTCHA_SECRET) options.secret = env.DRIFTCHA_SECRET;
   if (env.DRIFTCHA_SITEVERIFY_SECRET) options.siteverifySecret = env.DRIFTCHA_SITEVERIFY_SECRET;
 
+  for (const [name, key] of [
+    ['DRIFTCHA_BIND_SESSION_TO_IP', 'bindSessionToIp'],
+    ['DRIFTCHA_BIND_TOKEN_TO_IP', 'bindTokenToIp']
+  ]) {
+    const value = env[name]?.trim();
+    if (!value) continue;
+    if (value !== 'true' && value !== 'false')
+      throw new RangeError(`Driftcha: ${name} must be true or false`);
+    options[key] = value === 'true';
+  }
+  if (env.DRIFTCHA_MAX_WRONG_ANSWERS?.trim())
+    options.maxWrongAnswers = Number(env.DRIFTCHA_MAX_WRONG_ANSWERS);
+
   const origins = (env.DRIFTCHA_CORS ?? '')
     .split(',')
     .map(origin => origin.trim())

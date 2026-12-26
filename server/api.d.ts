@@ -32,6 +32,12 @@ export interface ApiOptions {
   tokenTtl?: number;
   maxSessions?: number;
   maxSessionsPerIp?: number;
+  /** End the session after this many wrong answers across all rounds. Default 5, Infinity disables. */
+  maxWrongAnswers?: number;
+  /** Require the opening client's IPv4 address or IPv6 /64 for session requests. Default true. */
+  bindSessionToIp?: boolean;
+  /** Require the opening client's address at token verification too. Default false. */
+  bindTokenToIp?: boolean;
   maxStreams?: number;
   /** Concurrent frame streams per client. Default 16. */
   maxStreamsPerIp?: number;
@@ -57,7 +63,9 @@ export interface ApiOptions {
   cors?: string | readonly string[] | ((origin: string) => boolean | Promise<boolean>);
   /**
    * Minimum ms between a challenge's first streamed frame and an accepted answer.
-   * Earlier answers get `result: 'early'` without being checked. Default 4000; 0 disables.
+   * At least half that time must be spent streaming, excluding reconnect gaps and
+   * counting at most two frame periods between writes. Earlier answers get
+   * `result: 'early'` without being checked. Default 4000. 0 disables both checks.
    */
   minSolveTime?: number;
   /**
@@ -110,7 +118,12 @@ export interface ReceiptStore {
 }
 
 export type TokenError =
-  'invalid-token' | 'expired-token' | 'already-used' | 'action-mismatch' | 'hostname-mismatch';
+  | 'invalid-token'
+  | 'expired-token'
+  | 'already-used'
+  | 'action-mismatch'
+  | 'hostname-mismatch'
+  | 'client-mismatch';
 
 export type TokenResult =
   | {
@@ -132,6 +145,8 @@ export interface TokenExpectations {
   action?: string;
   /** Refuse (without spending) a token earned on another host name. */
   hostname?: string;
+  /** Required for IP-bound tokens. Supply the form submitter's address from a trusted source. */
+  clientIp?: string;
 }
 
 export interface Api {
