@@ -1,6 +1,6 @@
 // Type declarations for the Driftcha mock server.
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { PowConfig, Stage } from '../src/index.js';
+import type { BenchmarkSettings, PowConfig, Stage } from '../src/index.js';
 
 export interface RateLimit {
   /** Window length in ms. Default 60000. */
@@ -43,12 +43,12 @@ export interface ApiOptions {
   /** Where spent pass tokens are remembered. Default: `memoryTokenStore()`. */
   tokenStore?: TokenStore;
   /**
-   * Optional store for shareable, non-consuming pass receipts (for bots/agents).
-   * When set, `solved` responses also include `receipt` and `message`, and
-   * `GET /api/receipt/:code` verifies them without spending the form token.
+   * Turns on benchmark sessions (the agent page) and keeps the receipts they earn.
+   * `POST /api/session` then takes `benchmark` settings; a pass gives a `message` and a
+   * `receipt` code for `GET /api/receipt/:code`, and no token. Off by default.
    */
   receiptStore?: ReceiptStore;
-  /** Origin or base URL prepended to the verify link inside receipt messages. */
+  /** Where this server is reached, for the link in the pass message. */
   receiptBaseUrl?: string;
   /**
    * Other origins whose pages may use the widget endpoints (never `siteverify`):
@@ -91,20 +91,19 @@ export interface TokenStore {
   claim(id: string, expiresAt: number): boolean | Promise<boolean>;
 }
 
-/** A stored, non-consuming pass receipt issued to bots/agents on `solved`. */
+/** One passed benchmark. */
 export interface ReceiptRecord {
   code: string;
   message: string;
   issuedAt: string;
+  /** From the first frame to the right answer, wrong answers included. */
   solveMs: number;
-  stages: number;
   wrong: number;
   reloads: number;
-  action: string | null;
-  hostname: string | null;
+  settings: BenchmarkSettings;
 }
 
-/** Persists shareable pass receipts so `GET /api/receipt/:code` can verify them. */
+/** Keeps benchmark receipts for `GET /api/receipt/:code`. */
 export interface ReceiptStore {
   save(record: ReceiptRecord): void | Promise<void>;
   get(code: string): ReceiptRecord | null | Promise<ReceiptRecord | null>;

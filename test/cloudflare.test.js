@@ -67,27 +67,3 @@ test('streams frames and frees the slot when the viewer cancels', () =>
     assert.equal(again.status, 200, 'cancelling freed it');
     await again.body.cancel();
   }));
-
-test('verifies pass receipts through the adapter', async () => {
-  const { memoryReceiptStore } = await import('../server/api.js');
-  const receiptStore = memoryReceiptStore();
-  receiptStore.save({
-    code: 'DRIFT-2345-6789',
-    message: 'Passed Driftcha (2/2 rounds in 9.1s, 0 wrong, 0 reloads). Code: DRIFT-2345-6789',
-    issuedAt: '2026-12-26T00:00:00.000Z',
-    solveMs: 9100,
-    stages: 2,
-    wrong: 0,
-    reloads: 0,
-    action: 'agent-1',
-    hostname: null
-  });
-  await withApi({ receiptStore }, async api => {
-    const res = await handle(api, new Request('https://demo.test/api/receipt/DRIFT-2345-6789'));
-    assert.equal(res.status, 200);
-    const body = await res.json();
-    assert.equal(body.valid, true);
-    assert.equal(body.receipt, 'DRIFT-2345-6789');
-    assert.equal(body.action, 'agent-1');
-  });
-});

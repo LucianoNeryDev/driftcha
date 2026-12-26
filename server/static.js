@@ -21,7 +21,7 @@ const TYPES = {
 /**
  * Minimal static file handler for the standalone mock server: GET and HEAD,
  * files below `root` only, `index.html` for directories requested with a
- * trailing slash.
+ * trailing slash, and `/page` for `page.html`.
  * @param {string} root directory to serve
  * @returns {(req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => void}
  */
@@ -45,6 +45,7 @@ export function createStatic(root) {
     }
     if (path.includes('\0')) return plain(res, 400, 'Bad request');
     if (path.endsWith('/')) path += 'index.html';
+    else if (!extname(path)) path += '.html';
 
     const file = resolve(base, `.${path}`);
     if (file !== base && !file.startsWith(base + sep)) return plain(res, 403, 'Forbidden');

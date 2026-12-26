@@ -125,13 +125,11 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- Agent pass receipts: when `createApi()` is given a `receiptStore` (such as
-  `memoryReceiptStore()`, or SQLite on the Cloudflare demo backend), `solved` responses
-  from `POST /api/verify` include a unique short `receipt` code (`DRIFT-XXXX-XXXX`) and a
-  verifiable `message` containing it, without changing the widget UI or spending the
-  single-use form token. Verify codes read-only with `GET /api/receipt/:code` (or
-  `GET /api/receipt?code=`). `scripts/bot-starter.mjs` prints the message on solve and
-  supports `DRIFTCHA_ACTION` to tag a run.
+- Agent page (`/agent`, with `/instructions.txt`): a benchmark for agents that drive a
+  browser. One round with settings kept in the address; a right answer shows a message
+  with a code that `GET /api/receipt/:code` recognizes. Behind it: `benchmark` on
+  `POST /api/session` and `createServerBackend()`, and the `receiptStore` and
+  `receiptBaseUrl` options of `createApi()`. Such a pass never gives a token.
 - `<driftcha-widget>` (`driftcha/element`): the widget as a form control. Submits the pass
   token, supports `required`, form reset and `<fieldset disabled>`.
 - Script-tag build: `npm run build` also writes `dist/lib/driftcha.js` and `driftcha.css`.

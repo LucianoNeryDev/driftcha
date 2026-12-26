@@ -17,7 +17,7 @@ import http from 'node:http';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createApi } from './api.js';
+import { createApi, memoryReceiptStore } from './api.js';
 import { optionsFromEnv } from './env.js';
 import { createStatic } from './static.js';
 
@@ -25,7 +25,7 @@ const ROOT = resolve(fileURLToPath(new URL('../dist', import.meta.url)));
 const PORT = Number(process.env.PORT) || 8787;
 const HOST = process.env.HOST || undefined;
 
-const api = createApi(optionsFromEnv(process.env));
+const api = createApi({ receiptStore: memoryReceiptStore(), ...optionsFromEnv(process.env) });
 const serveStatic = createStatic(ROOT);
 
 const server = http.createServer((req, res) => api.middleware(req, res, () => serveStatic(req, res)));

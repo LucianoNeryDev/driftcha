@@ -737,124 +737,103 @@ test('switching rounds on an expired challenge still switches', async () => {
   assert.equal(r.data.challenge.stage, 1);
 });
 
-test('pass receipts are omitted unless receiptStore is set', async () => {
-  const at = await serve(oneRound);
-  const solved = await solve(at);
-  assert.equal(solved.receipt, undefined);
-  assert.equal(solved.message, undefined);
-  const res = await fetch(`${at}/receipt/DRIFT-2345-6789`);
-  assert.equal(res.status, 404);
-  assert.deepEqual(await res.json(), { valid: false, error: 'receipts-disabled' });
-});
+// ---------------------------------------------------------------- benchmark sessions
 
-test('receiptStore issues unique, non-consuming verifiable receipts and messages', async () => {
-  const receiptStore = memoryReceiptStore({ max: 2 });
-  const at = await serve({
-    ...oneRound,
-    receiptStore,
-    receiptBaseUrl: 'https://driftcha.pages.dev/',
-    rateLimit: { attempts: Infinity, sessions: Infinity, receipts: Infinity }
-  });
+const freeRun = { minSolveTime: 0, rateLimit: { attempts: Infinity, sessions: Infinity } };
 
-  // Session with a wrong answer, a reload, and an action tag.
-  const { data: start } = await post(
-    'session',
-    { action: 'bot-alpha_7' },
-    { at, headers: { Origin: 'https://example.test' } }
-  );
+/** Opens a benchmark session, optionally misses once, and passes it. */
+async function passBenchmark(at, settings = {}, misses = 0) {
+  const { data: start } = await post('session', { benchmark: settings }, { at });
   let ch = start.challenge;
-  let r = await post(
-    'reload',
-    { session: start.session, challenge: ch.id, nonces: prove(ch, 'reload') },
-    { at }
+  for (let i = 0; ; i++) {
+    const right = answers.get(ch.id);
+    const answer = i < misses ? wrongAnswer(right) : right;
+    const body = { session: start.session, challenge: ch.id, answer, nonces: prove(ch, 'verify') };
+    const { data } = await post('verify', body, { at });
+    if (i === misses) return { start, data };
+    ch = data.challenge;
+  }
+}
+
+test('a benchmark pass gives a message with a code to look up, never a token', async () => {
+  const receiptStore = memoryReceiptStore({ max: 2 });
+  const at = await serve({ ...freeRun, receiptStore, receiptBaseUrl: 'https://captcha.test/' });
+  const { start, data } = await passBenchmark(at, { digits: 6, mode: 'color', noise: 20 }, 1);
+  assert.deepEqual(
+    start.stages.map(stage => stage.id),
+    ['color']
   );
-  ch = r.data.challenge;
-  r = await post(
-    'verify',
-    {
-      session: start.session,
-      challenge: ch.id,
-      answer: wrongAnswer(answers.get(ch.id)),
-      nonces: prove(ch, 'verify')
-    },
-    { at }
-  );
-  ch = r.data.challenge;
-  r = await post(
-    'verify',
-    { session: start.session, challenge: ch.id, answer: answers.get(ch.id), nonces: prove(ch, 'verify') },
-    { at }
-  );
-  assert.equal(r.data.result, 'solved');
-  const first = r.data;
-  assert.match(first.receipt, /^DRIFT-[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/);
-  assert.ok(first.message.includes(first.receipt));
-  assert.ok(first.message.includes('bot-alpha_7'));
-  assert.ok(first.message.includes('1 wrong'));
-  assert.ok(first.message.includes('1 reload'));
-  assert.ok(first.message.includes(`https://driftcha.pages.dev/api/receipt/${first.receipt}`));
+  assert.equal(start.challenge.length, 6);
+  assert.equal(data.result, 'solved');
+  assert.equal('token' in data, false, 'its opener picked the difficulty');
+  assert.match(data.receipt, /^DRIFT-[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/);
+  assert.match(data.message, /^Driftcha passed\. 6 digits/);
+  assert.match(data.message, /Wrong answers: 1\. New codes: 0\./);
+  assert.match(data.message, /Settings: mode=color, digits=6, noise=20\./);
+  assert.ok(data.message.endsWith(`Check it: https://captcha.test/api/receipt/${data.receipt}`));
 
-  // Spending the single-use pass token does not invalidate the receipt.
-  const sv = await post('siteverify', { token: first.token }, { at });
-  assert.equal(sv.data.success, true);
+  // Looking a code up doesn't use it up, however it is written.
+  for (const path of [data.receipt, data.receipt.toLowerCase(), `?code=${data.receipt}`]) {
+    const res = await fetch(`${at}/receipt${path.startsWith('?') ? '' : '/'}${path}`);
+    const record = await res.json();
+    assert.equal(record.valid, true);
+    assert.equal(record.message, data.message);
+    assert.equal(record.wrong, 1);
+    assert.equal(record.settings.digits, 6);
+  }
+  assert.equal((await fetch(`${at}/receipt/NOT-A-CODE`)).status, 400);
+  assert.equal((await fetch(`${at}/receipt/DRIFT-2345-6789`)).status, 404);
 
-  // Path lookup (case-insensitive) and query lookup both work repeatedly.
-  const lookup1 = await fetch(`${at}/receipt/${first.receipt.toLowerCase()}`);
-  assert.equal(lookup1.status, 200);
-  const body1 = await lookup1.json();
-  assert.equal(body1.valid, true);
-  assert.equal(body1.receipt, first.receipt);
-  assert.equal(body1.message, first.message);
-  assert.equal(body1.action, 'bot-alpha_7');
-  assert.equal(body1.hostname, 'example.test');
-  assert.equal(body1.wrong, 1);
-  assert.equal(body1.reloads, 1);
-  assert.equal(body1.stages, 1);
-
-  const lookup2 = await fetch(`${at}/receipt?code=${first.receipt}`);
-  assert.equal(lookup2.status, 200);
-  assert.deepEqual(await lookup2.json(), body1);
-
-  // Invalid format and unknown code return 400 / 404.
-  const bad = await fetch(`${at}/receipt/NOT-A-CODE`);
-  assert.equal(bad.status, 400);
-  assert.deepEqual(await bad.json(), { valid: false, error: 'invalid-code' });
-  const missing = await fetch(`${at}/receipt/DRIFT-2345-6789`);
-  assert.equal(missing.status, 404);
-  assert.deepEqual(await missing.json(), { valid: false, error: 'not-found' });
-
-  // Each solve gets its own code, and max=2 prunes the oldest.
-  const second = await solve(at);
-  const third = await solve(at);
-  assert.notEqual(second.receipt, first.receipt);
-  assert.notEqual(third.receipt, second.receipt);
-  assert.equal((await fetch(`${at}/receipt/${first.receipt}`)).status, 404);
-  assert.equal((await fetch(`${at}/receipt/${second.receipt}`)).status, 200);
+  // Every pass has its own code; the store keeps the newest two.
+  const second = (await passBenchmark(at)).data;
+  const third = (await passBenchmark(at)).data;
+  assert.match(second.message, /Settings: default\./);
+  assert.notEqual(second.receipt, third.receipt);
+  assert.equal((await fetch(`${at}/receipt/${data.receipt}`)).status, 404);
   assert.equal((await fetch(`${at}/receipt/${third.receipt}`)).status, 200);
 });
 
-test('receipt lookup is rate limited per client', async () => {
-  const receiptStore = memoryReceiptStore();
-  const at = await serve({
-    ...oneRound,
-    receiptStore,
-    rateLimit: { attempts: Infinity, sessions: Infinity, receipts: 1 }
-  });
-  const solved = await solve(at);
-  assert.equal((await fetch(`${at}/receipt/${solved.receipt}`)).status, 200);
-  const limited = await fetch(`${at}/receipt/${solved.receipt}`);
-  assert.equal(limited.status, 429);
-  assert.ok(limited.headers.get('retry-after'));
+test('benchmark settings out of range are refused', async () => {
+  const at = await serve({ ...freeRun, receiptStore: memoryReceiptStore() });
+  for (const benchmark of [
+    null,
+    [],
+    'mono',
+    { digits: 3 },
+    { digits: '4' },
+    { speed: 32.5 },
+    { mode: 'x' },
+    { plates: 1 }
+  ]) {
+    const { status } = await post('session', { benchmark }, { at });
+    assert.equal(status, 400, JSON.stringify(benchmark));
+  }
+});
+
+test('without a receiptStore there are no benchmark sessions, and passes carry no receipt', async () => {
+  const at = await serve(oneRound);
+  assert.equal((await post('session', { benchmark: {} }, { at })).status, 400);
+  const res = await fetch(`${at}/receipt/DRIFT-2345-6789`);
+  assert.deepEqual([res.status, (await res.json()).error], [404, 'receipts-disabled']);
+
+  const ordinary = await solve(await serve({ ...oneRound, receiptStore: memoryReceiptStore() }));
+  assert.equal(typeof ordinary.token, 'string');
+  assert.equal('receipt' in ordinary, false);
 });
 
 test('a receipt store that is down does not cost the pass', async t => {
   t.mock.method(console, 'error', () => {});
-  const receiptStore = {
-    get: () => null,
-    save: () => Promise.reject(new Error('disk full'))
-  };
-  const solved = await solve(await serve({ ...oneRound, receiptStore }));
-  assert.equal(typeof solved.token, 'string');
-  assert.equal(solved.receipt, undefined);
-  assert.equal(solved.message, undefined);
+  const receiptStore = { get: () => null, save: () => Promise.reject(new Error('disk full')) };
+  const { data } = await passBenchmark(await serve({ ...freeRun, receiptStore }));
+  assert.equal(data.result, 'solved');
+  assert.match(data.message, /could not save a code/);
+  assert.equal('receipt' in data, false);
+});
+
+test('receipt lookups are rate limited per client', async () => {
+  const at = await serve({ receiptStore: memoryReceiptStore(), rateLimit: { receipts: 1 } });
+  assert.equal((await fetch(`${at}/receipt/DRIFT-2345-6789`)).status, 404);
+  const limited = await fetch(`${at}/receipt/DRIFT-2345-6789`);
+  assert.equal(limited.status, 429);
+  assert.ok(limited.headers.get('retry-after'));
 });
