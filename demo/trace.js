@@ -57,7 +57,6 @@ export function mountTrace(api, serverAvailable) {
     if (!res.ok) throw new Error(`stream: HTTP ${res.status}`);
     const reader = res.body.getReader();
     const decoder = new FrameDecoder();
-    const frameSize = 5 + Math.ceil((challenge.field.width * challenge.field.height) / 8);
     let bytes = 0;
     let startedAt = 0;
     while (!startedAt || performance.now() - startedAt < WATCH_MS) {
@@ -66,10 +65,10 @@ export function mountTrace(api, serverAvailable) {
       startedAt ||= performance.now();
       bytes += value.length;
       if (decoder.push(value, view.px)) view.paint();
-      $('reply-stream').textContent = `${Math.floor(bytes / frameSize)} frames, ${kilobytes(bytes)}`;
+      $('reply-stream').textContent = `${decoder.frames} frames, ${kilobytes(bytes)}`;
     }
     abort.abort();
-    return Math.floor(bytes / frameSize);
+    return { frames: decoder.frames, streamProof: decoder.streamProof };
   }
 
   async function play() {
@@ -94,13 +93,13 @@ export function mountTrace(api, serverAvailable) {
 
       result.textContent = 'watching the frames and solving the proof of work…';
       step(1, 'trace-stream');
-      const [frames, nonces] = await Promise.all([
+      const [{ frames, streamProof }, nonces] = await Promise.all([
         watch(session, challenge),
         solvePow(pow.verify, pow.bits, pow.count)
       ]);
 
       step(2, 'trace-verify');
-      const body = { session, challenge: challenge.id, answer: ANSWER, nonces };
+      const body = { session, challenge: challenge.id, answer: ANSWER, nonces, streamProof };
       setCode(
         $('request-verify'),
         `POST /api/verify\ncontent-type: application/json\n\n${json({ ...body, session: short(session) })}`

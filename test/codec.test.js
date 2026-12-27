@@ -54,3 +54,23 @@ test('corrupt streams are rejected', () => {
   const bad = new Uint8Array([0, 0, 0, 0, 1]);
   assert.throws(() => new FrameDecoder().push(bad, new Uint32Array(N)));
 });
+
+test('a stream proof is available only after its complete frame arrives', () => {
+  const proof = '0123456789abcdef'.repeat(2);
+  for (const color of [false, true]) {
+    const decoder = new FrameDecoder();
+    const pixels = monoFrame(1);
+    const bare = encodeFrame(pixels, color);
+    const tagged = encodeFrame(pixels, color, proof);
+    const out = new Uint32Array(N);
+    assert.ok(decoder.push(new Uint8Array([...bare, ...tagged.subarray(0, -1)]), out));
+    assert.equal(decoder.streamProof, null);
+    assert.equal(decoder.frames, 1);
+    assert.ok(decoder.push(tagged.subarray(-1), out));
+    assert.equal(decoder.streamProof, proof);
+    assert.equal(decoder.frames, 2);
+    assert.deepEqual(out, pixels);
+    tagged[tagged.length - 1] = 0;
+    assert.throws(() => decoder.push(tagged, out), /invalid stream proof/);
+  }
+});

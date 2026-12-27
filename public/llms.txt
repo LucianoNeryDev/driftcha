@@ -29,9 +29,10 @@ By hand, against https://driftcha.pages.dev:
 2. `GET /api/stream?session=…&challenge=…`. Binary frames: u32 little-endian payload
    length, u8 format, pixels. Format 0 is 1 bit per pixel, least significant bit first,
    1 = white. Format 1 is one RGB332 byte per pixel. The field is 260 × 120.
+   Later frames append a 32-character ASCII hex `streamProof` to the payload.
 3. Proof of work: find `pow.count` different whole numbers n for which
    SHA-256(`pow.verify` + n) starts with `pow.bits` zero bits.
-4. `POST /api/verify` with `{ session, challenge, answer, nonces }`. `result` is `wrong`,
+4. `POST /api/verify` with `{ session, challenge, answer, nonces, streamProof }`. `result` is `wrong`,
    `next` (one round read), `solved` (both read), `early`, `expired` or `rejected`.
 5. Optional: `POST /api/reload` with `{ session, challenge, nonces, stage }` gets a new code,
    or moves to round `stage` (0 or 1) if given; the round left behind keeps
@@ -40,7 +41,9 @@ By hand, against https://driftcha.pages.dev:
 
 ## Limits
 
-- Answers sent less than 4 seconds after the first frame are refused unread.
+- Keep the same IPv4 address or IPv6 /64 throughout a session.
+- Answers require 4 seconds since the first frame and 2 seconds of streaming.
+- The fifth wrong answer ends the session (HTTP 404).
 - Per address and minute: 20 answers or reloads, 10 new sessions, 60 stream opens.
 - 4 streams at once per address, 32 in total. It is one small shared server: no load tests.
 - Every wrong answer in the last minute adds 2 bits to the proof of work.

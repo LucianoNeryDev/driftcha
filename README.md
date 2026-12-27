@@ -375,7 +375,7 @@ POST /api/session  ────────────────────�
 GET  /api/stream   ─────────────────────► renders the noise field
                    ◄═════════════════════ binary frames, 30 fps
 solve PoW (Web Worker)
-POST /api/verify   ─────────────────────► checks proof, then answer
+POST /api/verify   ─────────────────────► checks both proofs, then answer
                    ◄───────────────────── wrong / next stage / solved + token
 
 your backend
@@ -404,12 +404,16 @@ const { success, error } = await res.json();
 A Node.js backend that mounts the middleware itself can skip the request:
 
 ```js
-const captcha = createApi({ secret: process.env.DRIFTCHA_SECRET });
-const { success, error } = await captcha.verifyToken(form['driftcha-token'], { action: 'sign-up' });
+const captcha = createApi({ secret: process.env.DRIFTCHA_SECRET, bindTokenToIp: true });
+// Direct connection. Behind a proxy, use the same trusted address source as createApi.
+const { success, error } = await captcha.verifyToken(form['driftcha-token'], {
+  action: 'sign-up',
+  clientIp: req.socket.remoteAddress
+});
 ```
 
 `error` is `invalid-token`, `expired-token`, `already-used`, `action-mismatch`,
-`hostname-mismatch` or `invalid-secret`. A mismatch or a wrong secret does not spend the
+`hostname-mismatch`, `client-mismatch` or `invalid-secret`. A mismatch or a wrong secret does not spend the
 token.
 
 - **`secret`**: with `siteverifySecret` set, `siteverify` answers only callers that send
@@ -421,23 +425,37 @@ token.
 - **`hostname`**: the host name in the `Origin` header of the page that started the
   session, `null` if there was none. It shows tokens that people earned on some other
   website; a script can send any `Origin` it likes.
+- When `bindTokenToIp` is enabled, pass the form submitter's address as `clientIp` to
+  `verifyToken` or `siteverify`. Obtain it from the connection or a trusted proxy.
+  Never take it from a form field. Each token contains a keyed tag unique to that
+  token. The address itself stays out of the token. Omitting the address for a bound
+  token, providing a different client key, or requesting a match on an unbound token
+  gives `client-mismatch`. Enable this only when both services see the same client address.
 
 ### Endpoints
 
-| Method & path            | Body                                     | Response                                                                               |
-| ------------------------ | ---------------------------------------- | -------------------------------------------------------------------------------------- |
-| `GET /api/health`        |                                          | `{ ok: true, mode: 'mock' }`                                                           |
-| `POST /api/session`      | `{ replace?, action?, benchmark? }`      | `{ session, stages, challenge }`                                                       |
-| `DELETE /api/session`    | query: `session`                         | HTTP 204. Frees the session's slot; `destroy()` sends it.                              |
-| `GET /api/stream`        | query: `session`, `challenge`            | Binary frame stream (see [`src/core/codec.js`](src/core/codec.js))                     |
-| `POST /api/verify`       | `{ session, challenge, answer, nonces }` | `{ result, challenge?, pow?, token?, expiresIn?, receipt?, message? }`                 |
-| `POST /api/reload`       | `{ session, challenge, nonces, stage? }` | `{ result, challenge?, pow? }`                                                         |
-| `POST /api/siteverify`   | `{ token, secret?, action?, hostname? }` | `{ success, challengeId?, issuedAt?, action?, hostname?, error? }`                     |
-| `GET /api/receipt/:code` | `?code=` also accepted                   | `{ valid, code?, message?, issuedAt?, solveMs?, wrong?, reloads?, settings?, error? }` |
+| Method & path            | Body                                                   | Response                                                                               |
+| ------------------------ | ------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| `GET /api/health`        |                                                        | `{ ok: true, mode: 'mock' }`                                                           |
+| `POST /api/session`      | `{ replace?, action?, benchmark? }`                    | `{ session, stages, challenge }`                                                       |
+| `DELETE /api/session`    | query: `session`                                       | HTTP 204. Frees the session's slot; `destroy()` sends it.                              |
+| `GET /api/stream`        | query: `session`, `challenge`                          | Binary frame stream (see [`src/core/codec.js`](src/core/codec.js))                     |
+| `POST /api/verify`       | `{ session, challenge, answer, nonces, streamProof? }` | `{ result, challenge?, pow?, token?, expiresIn?, receipt?, message? }`                 |
+| `POST /api/reload`       | `{ session, challenge, nonces, stage? }`               | `{ result, challenge?, pow? }`                                                         |
+| `POST /api/siteverify`   | `{ token, secret?, action?, hostname?, clientIp? }`    | `{ success, challengeId?, issuedAt?, action?, hostname?, error? }`                     |
+| `GET /api/receipt/:code` | `?code=` also accepted                                 | `{ valid, code?, message?, issuedAt?, solveMs?, wrong?, reloads?, settings?, error? }` |
+
+**Upgrade the widget and server together.** With timing enabled, `verify` requires
+a `streamProof` from the current challenge. The widget sends it automatically.
+For custom clients, later frames append 32 lowercase ASCII hex characters after
+the pixel data, included in the payload length. The value stays the same for the
+challenge. Read it from `FrameDecoder.streamProof` or the return value of
+`decodeFrame()`. Keep it across reconnects and discard it on a new challenge.
+Missing or mismatched values get `early`. Reloads need only proof of work.
 
 `result` is one of `wrong`, `next`, `solved`, `reloaded`, `expired`, `rejected`
-(bad proof of work) or `early` (answer sent before the minimum solve time; it was not
-checked and the challenge stays live). A challenge object never contains the code.
+(bad or outdated proof of work) or `early` (the timing or stream check failed).
+An `early` response leaves the answer unread and the challenge live. A challenge object never contains the code.
 Its `passed` lists the rounds already read; a session is solved once all of them are.
 `stage` on a reload moves to another round that is still to be read. The round left behind
 keeps its code and its deadline, so this costs a proof of work but, unlike a new code, no
@@ -446,6 +464,16 @@ A request that names a challenge other than the session's live one gets `expired
 together with the live challenge; a new code is only issued once the old one has timed
 out. Over a rate limit, `session`, `verify`, `reload` and `stream` answer HTTP 429 with
 `Retry-After`.
+
+By default the session belongs to the IPv4 address or IPv6 /64 that opened it.
+A different client sees the same response as for an unknown session. An address
+change can therefore restart a round. Set `bindSessionToIp: false` for roaming clients.
+If either binding is on, session creation requires a client key. The server refuses
+a missing address with HTTP 400. Clients behind the same NAT still share a key.
+
+The fifth wrong answer across all rounds closes the session by default. Verify
+returns HTTP 404, just as on idle expiry. The widget starts again from round one.
+Early answers, rejected proofs and reloads do not count as wrong answers.
 
 The middleware reads the JSON body itself (at most 8 kB). Mounted after a body parser
 such as `express.json()`, it uses the `req.body` that parser left.
@@ -481,11 +509,17 @@ Whoever opens such a session picks how hard it is, so it never gives a pass toke
   each reload one (up to +8), counted per client IP so a fresh session doesn't reset
   them. Each bit doubles the work: at the default 16 bits a proof takes about 0.15 s in
   Node.js, two wrong answers (+4 bits, 16 times the work) make it about 2.5 s, four
-  (+8 bits) about 40 s (phones are slower).
+  (+8 bits) about 40 s (phones are slower). If the difficulty rose while another
+  session was open, a lower-difficulty proof gets `rejected` with fresh parameters.
+  The challenge stays live.
 - Speed bumps, which slow bots down rather than stop them:
-  - **Minimum solve time.** An answer sent less than 4 s after the challenge's first
-    streamed frame (or before any frame) is refused unread. People take about 8 s. A
-    bot can simply wait, but it can't go faster than that.
+  - **Minimum solve time.** The server requires 4 s since the first frame and at
+    least 2 s of streaming by default. A later frame carries a random value the
+    client must return, since a proxy can keep reading after the client disconnects.
+    Reconnecting preserves unfinished progress. Gaps between connections earn nothing,
+    and stalls count for at most two frame periods per write. If the server already
+    sent the value, it waits another 2 s before sending it on a new connection.
+    Receiving the value cannot establish that a person watched the motion.
   - **Rate limits per client IP.** 20 verify / reload requests, 10 new sessions and 60
     stream opens per minute, on top of the open-session cap. IPv6 clients are counted
     per /64, because one subscriber usually has that whole range to rotate through.
@@ -503,12 +537,15 @@ Whoever opens such a session picks how hard it is, so it never gives a pass toke
 | `fps`              | `30`             | Stream frame rate.                                                                                                                                            |
 | `secret`           | random           | HMAC key for pass tokens. Set it if tokens must survive restarts.                                                                                             |
 | `challengeTtl`     | 5 min            | Challenge lifetime.                                                                                                                                           |
-| `sessionTtl`       | 15 min           | Idle session lifetime.                                                                                                                                        |
+| `sessionTtl`       | 15 min           | Idle session lifetime. Only actions with valid proof renew it.                                                                                                |
 | `tokenTtl`         | 2 min            | Pass token lifetime.                                                                                                                                          |
 | `maxSessions`      | `1000`           | Total open sessions.                                                                                                                                          |
 | `maxSessionsPerIp` | `30`             | Open sessions per client IP.                                                                                                                                  |
+| `maxWrongAnswers`  | `5`              | Wrong answers across all rounds before the session ends. `Infinity` disables the limit.                                                                       |
+| `bindSessionToIp`  | `true`           | Require the opening client key to stream, verify, reload or close a session.                                                                                  |
+| `bindTokenToIp`    | `false`          | Require the opening client key when the backend spends a pass token.                                                                                          |
 | `maxStreams`       | `64`             | Concurrent frame streams.                                                                                                                                     |
-| `minSolveTime`     | 4 s              | Earliest answer after the first streamed frame. `0` disables.                                                                                                 |
+| `minSolveTime`     | 4 s              | Minimum since the first frame. Half must be streamed. `0` disables both checks.                                                                               |
 | `rateLimit`        | see description  | Per IP per `window` (1 min): `attempts` (20 verify + reload), `sessions` (10), `streams` (60 stream opens), `receipts` (60 lookups). `Infinity` disables one. |
 | `maxStreamsPerIp`  | `16`             | Concurrent frame streams per client IP, so that one address can't take them all.                                                                              |
 | `siteverifySecret` | none             | `siteverify` answers only callers that send this as `secret`.                                                                                                 |
@@ -562,13 +599,16 @@ If the store fails, the token is not accepted.
 
 `npm run serve` and `npm start` read these environment variables:
 
-| Variable                     | Meaning                                                                                                                                                                                                                                    |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `PORT`, `HOST`               | Where to listen: port 8787 on all interfaces by default.                                                                                                                                                                                   |
-| `DRIFTCHA_SECRET`            | The `secret` option.                                                                                                                                                                                                                       |
-| `DRIFTCHA_SITEVERIFY_SECRET` | The `siteverifySecret` option.                                                                                                                                                                                                             |
-| `DRIFTCHA_CORS`              | The `cors` option: origins separated by commas, or `*`.                                                                                                                                                                                    |
-| `DRIFTCHA_CLIENT_IP_HEADER`  | Behind a reverse proxy: the header that holds the client address, such as `x-real-ip`. Of a list (`x-forwarded-for`) the last entry counts. Set it only when every request comes through that proxy, or clients can make their address up. |
+| Variable                      | Meaning                                                                                                                                                                                                                                    |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `PORT`, `HOST`                | Where to listen: port 8787 on all interfaces by default.                                                                                                                                                                                   |
+| `DRIFTCHA_SECRET`             | The `secret` option.                                                                                                                                                                                                                       |
+| `DRIFTCHA_SITEVERIFY_SECRET`  | The `siteverifySecret` option.                                                                                                                                                                                                             |
+| `DRIFTCHA_BIND_SESSION_TO_IP` | `true` (default) or `false` for session binding.                                                                                                                                                                                           |
+| `DRIFTCHA_BIND_TOKEN_TO_IP`   | `true` or `false` (default) for pass token binding.                                                                                                                                                                                        |
+| `DRIFTCHA_MAX_WRONG_ANSWERS`  | Positive integer, default `5`. Use `Infinity` to disable.                                                                                                                                                                                  |
+| `DRIFTCHA_CORS`               | The `cors` option: origins separated by commas, or `*`.                                                                                                                                                                                    |
+| `DRIFTCHA_CLIENT_IP_HEADER`   | Behind a reverse proxy: the header that holds the client address, such as `x-real-ip`. Of a list (`x-forwarded-for`) the last entry counts. Set it only when every request comes through that proxy, or clients can make their address up. |
 
 The server draws digits from built-in vector stroke skeletons
 ([`src/core/vector-glyphs.js`](src/core/vector-glyphs.js)) because Node.js has no canvas

@@ -232,3 +232,41 @@ test('plays a benchmark round and passes its message on', async () => {
   assert.ok(outcome.message.includes(outcome.receipt));
   backend.dispose();
 });
+
+test('exhausting the wrong-answer budget restarts the widget at round one', async () => {
+  const { endpoint, state } = await serve({ maxWrongAnswers: 1 });
+  const backend = createServerBackend({ endpoint });
+  const first = await backend.start();
+  first.source.dispose();
+  const outcome = await backend.act('verify', { answer: '0000', nonces: prove(backend, 'verify') });
+  assert.equal(outcome.result, 'expired');
+  assert.equal(outcome.challenge.stageIndex, 0);
+  assert.deepEqual(outcome.challenge.passed, []);
+  assert.equal(state.sessions.length, 2);
+  outcome.challenge.source.dispose();
+  backend.dispose();
+});
+
+test('server backend returns the proof from a later frame after closing its stream', async () => {
+  const { endpoint, answers } = await serve({ minSolveTime: 150 });
+  const backend = createServerBackend({ endpoint });
+  const challenge = await backend.start();
+  try {
+    await ready(challenge.source);
+    const deadline = Date.now() + 3000;
+    while (!challenge.source.streamProof && Date.now() < deadline) await sleep(20);
+    assert.ok(challenge.source.streamProof);
+    challenge.source.dispose();
+    await sleep(160);
+    const result = await backend.act('verify', {
+      answer: answers.get(challenge.id),
+      nonces: prove(backend, 'verify')
+    });
+    assert.equal(result.result, 'next');
+    assert.equal(result.challenge.source.streamProof, null);
+    result.challenge.source.dispose();
+  } finally {
+    challenge.source.dispose();
+    backend.dispose();
+  }
+});
