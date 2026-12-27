@@ -2,7 +2,7 @@
  * Wire format for frames streamed by the server:
  *
  *   frame   := u32 little-endian payload length, payload
- *   payload := u8 format, pixel data
+ *   payload := u8 format, pixel data, optional 32 ASCII hex bytes of streamProof
  *
  *   FORMAT_MONO   (0): 1 bit per pixel, row-major, least significant bit first; 1 = white
  *   FORMAT_RGB332 (1): 1 byte per pixel, rrrgggbb
@@ -14,14 +14,18 @@ export const FORMAT_MONO = 0;
 export const FORMAT_RGB332 = 1;
 
 const HEADER = 5;
+const PROOF_LENGTH = 32;
+const encoder = new TextEncoder();
+const decoder = new TextDecoder('utf-8', { fatal: true });
 const MAX_PAYLOAD = 1 << 22;
 
 /** Encodes a frame of 0xAABBGGRR pixels (as produced by `Scene`). */
-export function encodeFrame(pixels, color) {
+export function encodeFrame(pixels, color, streamProof = null) {
   const n = pixels.length;
   const size = color ? n : (n + 7) >> 3;
-  const out = new Uint8Array(HEADER + size);
-  const payload = size + 1;
+  const payload = size + 1 + (streamProof ? PROOF_LENGTH : 0);
+  const out = new Uint8Array(4 + payload);
+  if (streamProof) out.set(encoder.encode(streamProof), HEADER + size);
   out[0] = payload & 0xff;
   out[1] = (payload >>> 8) & 0xff;
   out[2] = (payload >>> 16) & 0xff;
@@ -62,11 +66,17 @@ function decodeInto(buf, start, size, out) {
   } else {
     throw new Error(`Driftcha: unknown frame format ${format}`);
   }
+  const end = data + (format === FORMAT_MONO ? (n + 7) >> 3 : n);
+  if (start + size === end) return null;
+  if (start + size !== end + PROOF_LENGTH) throw new Error('Driftcha: invalid frame trailer');
+  const proof = decoder.decode(buf.subarray(end, start + size));
+  if (!/^[0-9a-f]{32}$/.test(proof)) throw new Error('Driftcha: invalid stream proof');
+  return proof;
 }
 
-/** Decodes one frame payload (format byte + pixel data, without the length prefix) into `out`. */
+/** Decodes a payload without the length prefix into `out`, returning its stream proof or null. */
 export function decodeFrame(payload, out) {
-  decodeInto(payload, 0, payload.length, out);
+  return decodeInto(payload, 0, payload.length, out);
 }
 
 /** Incremental decoder for a byte stream of frames. */
@@ -74,6 +84,8 @@ export class FrameDecoder {
   constructor() {
     this.buf = new Uint8Array(0);
     this.len = 0;
+    this.streamProof = null;
+    this.frames = 0;
   }
 
   /**
@@ -99,12 +111,13 @@ export class FrameDecoder {
         (buf[offset] | (buf[offset + 1] << 8) | (buf[offset + 2] << 16) | (buf[offset + 3] << 24)) >>> 0;
       if (size < 1 || size > MAX_PAYLOAD) throw new Error('Driftcha: corrupt frame stream');
       if (this.len - offset - 4 < size) break;
+      this.frames++;
       latest = offset + 4;
       latestSize = size;
       offset += 4 + size;
     }
 
-    if (latest >= 0) decodeInto(buf, latest, latestSize, out);
+    if (latest >= 0) this.streamProof = decodeInto(buf, latest, latestSize, out);
     if (offset > 0) {
       buf.copyWithin(0, offset, this.len);
       this.len -= offset;

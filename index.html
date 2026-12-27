@@ -426,6 +426,7 @@ content-type: application/json
 <span class="c">frame    u32 length, little-endian
          u8  format
          pixels
+         streamProof when ready (32 hex bytes)
 format 0 1 bit per pixel, 3,900 bytes
 format 1 rrrgggbb, 31,200 bytes</span></code></pre>
               <div class="reply">
@@ -448,6 +449,7 @@ content-type: application/json
   "session": "ba63f0c8…",
   "challenge": "73d2c69ae2c3b5cf",
   "answer": "0000",
+  "streamProof": "b9c50d12…",
   "nonces": [20593, 47162, 91847, 130022]
 }</code></pre>
               <pre

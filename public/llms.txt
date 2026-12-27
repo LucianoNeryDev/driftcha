@@ -29,9 +29,10 @@ By hand, against https://driftcha.pages.dev:
 2. `GET /api/stream?session=…&challenge=…`. Binary frames: u32 little-endian payload
    length, u8 format, pixels. Format 0 is 1 bit per pixel, least significant bit first,
    1 = white. Format 1 is one RGB332 byte per pixel. The field is 260 × 120.
+   Later frames append a 32-character ASCII hex `streamProof` to the payload.
 3. Proof of work: find `pow.count` different whole numbers n for which
    SHA-256(`pow.verify` + n) starts with `pow.bits` zero bits.
-4. `POST /api/verify` with `{ session, challenge, answer, nonces }`. `result` is `wrong`,
+4. `POST /api/verify` with `{ session, challenge, answer, nonces, streamProof }`. `result` is `wrong`,
    `next` (one round read), `solved` (both read), `early`, `expired` or `rejected`.
 5. Optional: `POST /api/reload` with `{ session, challenge, nonces, stage }` gets a new code,
    or moves to round `stage` (0 or 1) if given; the round left behind keeps

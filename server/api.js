@@ -23,7 +23,7 @@ import { readSettings, settingsToQuery, settingsToStage } from '../src/benchmark
  *   POST /api/session    { replace?, action? }         -> { session, stages, challenge }
  *   DELETE /api/session?session=                       -> 204, the session's slot is free again
  *   GET  /api/stream?session=&challenge=               -> binary frame stream
- *   POST /api/verify     { session, challenge, answer, nonces }
+ *   POST /api/verify     { session, challenge, answer, nonces, streamProof? }
  *   POST /api/reload     { session, challenge, nonces, stage? }
  *        -> { result: 'wrong' | 'next' | 'solved' | 'reloaded' | 'expired' | 'rejected' | 'early',
  *             challenge?, pow?, token?, expiresIn?, message?, receipt? }
@@ -440,7 +440,8 @@ export function createApi(options = {}) {
       expires: round.expires,
       retiredAt: 0,
       shownAt: null, // when the first frame was streamed
-      streamedMs: 0, // cumulative across reconnects to this challenge
+      streamedMs: 0, // unfinished progress carries across reconnects
+      streamProof: null, // disclosed only in later frames
       pow: null,
       stream: null
     };
@@ -659,7 +660,13 @@ export function createApi(options = {}) {
 
     // Refuse unread. Waiting offline after one frame doesn't count as streaming.
     const min = cfg.minSolveTime;
-    if (min > 0 && (ch.shownAt === null || Date.now() - ch.shownAt < min || ch.streamedMs < min / 2)) {
+    if (
+      min > 0 &&
+      (ch.shownAt === null ||
+        Date.now() - ch.shownAt < min ||
+        !ch.streamProof ||
+        body.streamProof !== ch.streamProof)
+    ) {
       return send(res, 200, { result: 'early', pow: issuePow(session) });
     }
 
@@ -791,6 +798,10 @@ export function createApi(options = {}) {
     let open = true;
     let blocked = false;
     let sent = 0;
+    // A proxy can keep reading after the browser disconnects. Once a proof
+    // was sent, a new stream must wait before it can disclose that proof again.
+    // A client that received it can still submit it immediately after reconnect.
+    if (ch.streamProof) ch.streamedMs = 0;
     let lastFrameAt = null;
     const frameMs = 1000 / cfg.fps;
     const stop = () => {
@@ -817,13 +828,15 @@ export function createApi(options = {}) {
       last = t;
       if (blocked) return; // slow client: keep time moving, drop frames
       scene.render(t);
-      const flushed = res.write(encodeFrame(scene.pixels, stage.color));
-      ch.shownAt ??= now;
-      session.firstFrameAt ??= now;
       // Only count intervals within this connection. Allow jitter, but cap the
       // credit for stalls (including backpressure) at two frame periods.
       if (lastFrameAt !== null) ch.streamedMs += Math.max(0, Math.min(now - lastFrameAt, 2 * frameMs));
       lastFrameAt = now;
+      const ready = cfg.minSolveTime > 0 && ch.streamedMs >= cfg.minSolveTime / 2;
+      if (ready) ch.streamProof ??= secureHex(16);
+      const flushed = res.write(encodeFrame(scene.pixels, stage.color, ready ? ch.streamProof : null));
+      ch.shownAt ??= now;
+      session.firstFrameAt ??= now;
       cfg.onFrame?.({ challenge: ch.id, index: sent++, owner: scene.owner });
       if (!flushed) {
         blocked = true;

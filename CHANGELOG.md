@@ -22,6 +22,9 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Protocol change.** Update the widget and server together. With timing enabled,
+  `verify` requires a `streamProof` from a later frame. A proxy that keeps reading
+  after the client disconnects can no longer satisfy the check on its own.
 - The mock server now requires at least two seconds of streaming during the default
   four-second wait. Reconnects retain streamed time. Session, challenge and token
   deadlines are enforced at expiry, and invalid proofs no longer renew a session.

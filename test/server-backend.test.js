@@ -246,3 +246,27 @@ test('exhausting the wrong-answer budget restarts the widget at round one', asyn
   outcome.challenge.source.dispose();
   backend.dispose();
 });
+
+test('server backend returns the proof from a later frame after closing its stream', async () => {
+  const { endpoint, answers } = await serve({ minSolveTime: 150 });
+  const backend = createServerBackend({ endpoint });
+  const challenge = await backend.start();
+  try {
+    await ready(challenge.source);
+    const deadline = Date.now() + 3000;
+    while (!challenge.source.streamProof && Date.now() < deadline) await sleep(20);
+    assert.ok(challenge.source.streamProof);
+    challenge.source.dispose();
+    await sleep(160);
+    const result = await backend.act('verify', {
+      answer: answers.get(challenge.id),
+      nonces: prove(backend, 'verify')
+    });
+    assert.equal(result.result, 'next');
+    assert.equal(result.challenge.source.streamProof, null);
+    result.challenge.source.dispose();
+  } finally {
+    challenge.source.dispose();
+    backend.dispose();
+  }
+});

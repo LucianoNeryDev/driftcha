@@ -375,7 +375,7 @@ POST /api/session  ────────────────────�
 GET  /api/stream   ─────────────────────► renders the noise field
                    ◄═════════════════════ binary frames, 30 fps
 solve PoW (Web Worker)
-POST /api/verify   ─────────────────────► checks proof, then answer
+POST /api/verify   ─────────────────────► checks both proofs, then answer
                    ◄───────────────────── wrong / next stage / solved + token
 
 your backend
@@ -434,20 +434,28 @@ token.
 
 ### Endpoints
 
-| Method & path            | Body                                                | Response                                                                               |
-| ------------------------ | --------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `GET /api/health`        |                                                     | `{ ok: true, mode: 'mock' }`                                                           |
-| `POST /api/session`      | `{ replace?, action?, benchmark? }`                 | `{ session, stages, challenge }`                                                       |
-| `DELETE /api/session`    | query: `session`                                    | HTTP 204. Frees the session's slot; `destroy()` sends it.                              |
-| `GET /api/stream`        | query: `session`, `challenge`                       | Binary frame stream (see [`src/core/codec.js`](src/core/codec.js))                     |
-| `POST /api/verify`       | `{ session, challenge, answer, nonces }`            | `{ result, challenge?, pow?, token?, expiresIn?, receipt?, message? }`                 |
-| `POST /api/reload`       | `{ session, challenge, nonces, stage? }`            | `{ result, challenge?, pow? }`                                                         |
-| `POST /api/siteverify`   | `{ token, secret?, action?, hostname?, clientIp? }` | `{ success, challengeId?, issuedAt?, action?, hostname?, error? }`                     |
-| `GET /api/receipt/:code` | `?code=` also accepted                              | `{ valid, code?, message?, issuedAt?, solveMs?, wrong?, reloads?, settings?, error? }` |
+| Method & path            | Body                                                   | Response                                                                               |
+| ------------------------ | ------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| `GET /api/health`        |                                                        | `{ ok: true, mode: 'mock' }`                                                           |
+| `POST /api/session`      | `{ replace?, action?, benchmark? }`                    | `{ session, stages, challenge }`                                                       |
+| `DELETE /api/session`    | query: `session`                                       | HTTP 204. Frees the session's slot; `destroy()` sends it.                              |
+| `GET /api/stream`        | query: `session`, `challenge`                          | Binary frame stream (see [`src/core/codec.js`](src/core/codec.js))                     |
+| `POST /api/verify`       | `{ session, challenge, answer, nonces, streamProof? }` | `{ result, challenge?, pow?, token?, expiresIn?, receipt?, message? }`                 |
+| `POST /api/reload`       | `{ session, challenge, nonces, stage? }`               | `{ result, challenge?, pow? }`                                                         |
+| `POST /api/siteverify`   | `{ token, secret?, action?, hostname?, clientIp? }`    | `{ success, challengeId?, issuedAt?, action?, hostname?, error? }`                     |
+| `GET /api/receipt/:code` | `?code=` also accepted                                 | `{ valid, code?, message?, issuedAt?, solveMs?, wrong?, reloads?, settings?, error? }` |
+
+**Upgrade the widget and server together.** With timing enabled, `verify` requires
+a `streamProof` from the current challenge. The widget sends it automatically.
+For custom clients, later frames append 32 lowercase ASCII hex characters after
+the pixel data, included in the payload length. The value stays the same for the
+challenge. Read it from `FrameDecoder.streamProof` or the return value of
+`decodeFrame()`. Keep it across reconnects and discard it on a new challenge.
+Missing or mismatched values get `early`. Reloads need only proof of work.
 
 `result` is one of `wrong`, `next`, `solved`, `reloaded`, `expired`, `rejected`
-(bad proof of work) or `early` (answer sent before the minimum solve time; it was not
-checked and the challenge stays live). A challenge object never contains the code.
+(bad or outdated proof of work) or `early` (the timing or stream check failed).
+An `early` response leaves the answer unread and the challenge live. A challenge object never contains the code.
 Its `passed` lists the rounds already read; a session is solved once all of them are.
 `stage` on a reload moves to another round that is still to be read. The round left behind
 keeps its code and its deadline, so this costs a proof of work but, unlike a new code, no
@@ -506,10 +514,12 @@ Whoever opens such a session picks how hard it is, so it never gives a pass toke
   The challenge stays live.
 - Speed bumps, which slow bots down rather than stop them:
   - **Minimum solve time.** The server requires 4 s since the first frame and at
-    least 2 s of streaming by default. Reconnecting preserves streamed time. Gaps
-    between connections earn nothing, and stalls count for at most two frame periods
-    per write. This measures frames written by the server. A bot can still keep
-    the stream open without watching it.
+    least 2 s of streaming by default. A later frame carries a random value the
+    client must return, since a proxy can keep reading after the client disconnects.
+    Reconnecting preserves unfinished progress. Gaps between connections earn nothing,
+    and stalls count for at most two frame periods per write. If the server already
+    sent the value, it waits another 2 s before sending it on a new connection.
+    Receiving the value cannot establish that a person watched the motion.
   - **Rate limits per client IP.** 20 verify / reload requests, 10 new sessions and 60
     stream opens per minute, on top of the open-session cap. IPv6 clients are counted
     per /64, because one subscriber usually has that whole range to rotate through.
