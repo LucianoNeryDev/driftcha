@@ -1,5 +1,8 @@
 # Publishes the demo to GitHub Pages.
 # One-time setup: repository Settings → Pages → Source: "GitHub Actions".
+# GitHub only: the owned Forgejo forge has no Pages actions, so there the
+# jobs are skipped (green run) instead of failing on every push to main.
+# The live demo is served by Cloudflare Pages (cloudflare/).
 name: Deploy demo
 
 on:
@@ -18,6 +21,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.server_url == 'https://github.com'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -33,6 +37,7 @@ jobs:
 
   deploy:
     needs: build
+    if: github.server_url == 'https://github.com'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
